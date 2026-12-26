@@ -8,6 +8,13 @@ require_once __DIR__ . '/../ocn_backup.ocmod/system/library/catalog.php';
 function expectCatalog(bool $pass): void {
     if (!$pass) throw new LogicException('Catalog assertion failed');
 }
+$release = json_decode(file_get_contents(__DIR__.'/../ocn_backup.ocmod/install.json'),true,32,JSON_THROW_ON_ERROR);
+foreach ($release['ocn_schema']['from'] as $from) {
+    expectCatalog(\OcnBackup\Snapshot::compatible($from,$release['version']));
+}
+expectCatalog(!\OcnBackup\Snapshot::compatible('1.2.0-beta.1','1.2.0-alpha.1'));
+expectCatalog(!\OcnBackup\Snapshot::compatible('1.2.0-beta.2','1.2.0-beta.1'));
+echo "PASS declared reader versions and downgrade rejection\n";
 $at = strtotime('2024-02-29 12:00:00 UTC');
 $sample = static fn(int $day, int $size)=>['at'=>$at+$day*86400,'bytes'=>$size];
 $history = [$sample(-50,100), $sample(-2,500), $sample(-1,900), $sample(0,1400)];
