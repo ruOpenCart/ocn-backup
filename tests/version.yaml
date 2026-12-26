@@ -2,6 +2,7 @@ services:
   shop:
     environment:
       OCN_VERSION_TEST: isolated
+      VERSION_FROM: ${VERSION_FROM:?}
     volumes:
       - ./screens/ocn_backup.ocmod.zip:/candidate.zip:ro
       - ./version.php:/tests/version.php:ro
@@ -9,5 +10,7 @@ services:
       - ./version.ini:/usr/local/etc/php/conf.d/zz-version.ini:ro
       - ./screens/${VERSION_RUN}.zip:/package.zip:ro
   browser:
+    environment:
+      VERSION_FROM: ${VERSION_FROM:?}
     volumes:
       - ./screens/${VERSION_RUN}.zip:/package.zip:ro

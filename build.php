@@ -17,8 +17,14 @@ foreach ($lock['files'] as $path => $hash) {
 }
 require __DIR__ . '/prepare-update.php';
 $zip = new ZipArchive();
-$output = __DIR__ . (($argv[1] ?? '') === '--preview' ? '/tests/screens/' : '/') . 'ocn_backup.ocmod.zip';
-if (!is_dir(dirname($output)) && !mkdir(dirname($output), 0700)) {
+$folder = match ($argv[1] ?? '') {
+    '--preview' => '/tests/screens/',
+    '--candidate' => '/tests/screens/' . $package->version() . '/',
+    '' => '/',
+    default => throw new InvalidArgumentException('Unknown build option')
+};
+$output = __DIR__ . $folder . 'ocn_backup.ocmod.zip';
+if (!is_dir(dirname($output)) && !mkdir(dirname($output), 0700, true)) {
     throw new RuntimeException('Cannot create preview directory');
 }
 if ($zip->open($output, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {

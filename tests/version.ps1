@@ -1,5 +1,5 @@
 param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',
-      [string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb')
+      [string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$FromAlpha)
 $ErrorActionPreference='Stop'
 $env:ACCEPT_DB=if($Engine -eq 'mysql'){'mysql:8.4'}else{'mariadb:11.4'}
 $env:ACCEPT_PHP=$Php
@@ -17,9 +17,12 @@ function Invoke-VersionCompose {
 }
 Push-Location $PSScriptRoot
 try {
-    if ((Get-FileHash ../ocn_backup.ocmod.zip).Hash -ne '3972d063cea784acdd463702ee5b8ace45c92fa9bb90b4cf71c74cfd19bdf859') {throw 'Expected original 1.1.0 package'}
+    $env:VERSION_FROM = if ($FromAlpha) {'1.2.0-alpha.1'} else {'1.1.0'}
+    $original = if ($FromAlpha) {'screens/1.2.0-alpha.1/ocn_backup.ocmod.zip'} else {'../ocn_backup.ocmod.zip'}
+    $digest = if ($FromAlpha) {'b4b4bffe6ed86b37f4b5f265a6d8a15d4b4598328372786a9474453ff585432f'} else {'3972d063cea784acdd463702ee5b8ace45c92fa9bb90b4cf71c74cfd19bdf859'}
+    if ((Get-FileHash $original).Hash -ne $digest) {throw "Expected original $env:VERSION_FROM package"}
     Write-Output "Candidate $((Get-FileHash screens/ocn_backup.ocmod.zip).Hash)"
-    Copy-Item -LiteralPath ../ocn_backup.ocmod.zip -Destination "screens/$p.zip"
+    Copy-Item -LiteralPath $original -Destination "screens/$p.zip"
     Write-Output "$env:ACCEPT_RUN $((Get-FileHash "screens/$p.zip").Hash)"
     Invoke-VersionCompose up -d --pull never --wait shop
     $browser=@('run','--rm','--no-deps','browser','node')
@@ -37,7 +40,7 @@ try {
     docker @dc down -v
     Remove-Item -LiteralPath "screens/$p.zip" -ErrorAction SilentlyContinue
     Pop-Location
-    Remove-Item Env:TEST_PASSWORD,Env:VERSION_RUN
+    Remove-Item Env:TEST_PASSWORD,Env:VERSION_RUN,Env:VERSION_FROM
     foreach ($object in 'container','network','volume') {
         $flags = if ($object -eq "container") { "-aq" } else { "-q" }
         $left = docker $object ls $flags --filter "label=com.docker.compose.project=$p"
