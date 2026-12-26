@@ -73,7 +73,7 @@ final class TransferSource {
                 }
                 $bytes = ftell($sql) - $start;
                 $sha256 = hash_final($part);
-                $this->ranges[$table] = compact('start','rows','bytes','depends','schema','sha256');
+                $this->ranges[$table] = compact('start','rows','bytes','depends','schema','sha256') + ['ddl_sha256'=>hash('sha256',$ddl)];
             }
             Transfer::check(ftell($sql) === $this->meta['bytes']
                 && hash_equals($this->meta['sql_sha256'], hash_final($whole)), 'integrity');
@@ -101,7 +101,7 @@ final class TransferSource {
         }
     }
 
-    public function extractFiles(array $selected, string $target): void {
+    public function extractFiles(iterable $selected, string $target): void {
         $pack = new ImagePack();
         foreach ($selected as $path => $entry) {
             $parts = explode('/', $path);
@@ -141,7 +141,7 @@ final class TransferSource {
     }
 
     // Project complete table segments, preserving original order and row digests. Never split SQL on semicolons.
-    public function extractTables(mysqli $db, array $tables): void {
+    public function extractTables(mysqli $db, array $tables, ?array $rows = null): void {
         $tmp = "$this->vault/.transfer-" . bin2hex(random_bytes(16));
         $dir = "$tmp/$this->id";
         Transfer::check(mkdir($tmp, 0700), 'disk');
@@ -155,6 +155,11 @@ final class TransferSource {
             try {
                 foreach ($meta['tables'] as $table => $_) {
                     $range = $this->ranges[$table];
+                    if ($rows !== null && !in_array(substr($table, strlen($meta['prefix'])), $rows, true)) {
+                        $range['bytes'] = $_['ddl_bytes'];
+                        $range['sha256'] = $range['ddl_sha256'];
+                        $meta['tables'][$table] = ['ddl_bytes'=>$_['ddl_bytes'], 'rows'=>0];
+                    }
                     $start = ftell($out);
                     $part = hash_init('sha256');
                     Transfer::check(fseek($input, $range['start']) === 0

@@ -78,6 +78,8 @@ $db->query("INSERT INTO oc_setting SET store_id=0,code='config',".chr(96)."key".
 file_put_contents('system/storage/upload/secret.txt', 'PRIVATE-CANARY');
 file_put_contents('image/catalog/synthetic.png','image-bytes');
 $first = snapshot();
+$focused = getenv('TRANSFER_FOCUS') === '1';
+if (!$focused) {
 $move = ['mode'=>'move','url'=>'https://new.example.test/path/'] + $first;
 target('migration');
 $result = applyPlan($move);
@@ -89,19 +91,19 @@ verify($result['catalog'] && $result['admin_form'] && $result['orders'] === 1
     && $db->query('SELECT comment FROM migration.oc_order')->fetch_row()[0] === 'PRIVATE-CANARY', 'Move checks');
 runCli('plan',$move,false);
 echo "PASS migration, HTTPS, subdirectory, admin and catalog, documents, images, settings, occupied DB\n";
-$clone = ['mode'=>'clone','url'=>'http://127.0.0.1/'] + $first;
-if (getenv('TRANSFER_VARIANT') && getenv('TRANSFER_VARIANT') !== 'stock') {
-    target('unsupported');
-    runCli('plan',$clone,false);
-    verify(!$db->query('SHOW TABLES FROM unsupported')->num_rows,'No clone writes');
-    echo "PASS non-stock clone denied before writes\n";
-    exit;
 }
+file_put_contents('index.php', "<?php file_put_contents('/tmp/source-executed','no'); exit;\n");
+$working = snapshot($first['id']);
+$clone = ['mode'=>'clone','url'=>'http://127.0.0.1:49172/'] + $working;
+$variant = getenv('TRANSFER_VARIANT') ?: 'stock';
+if (!$focused) {
 target('interrupted');
 putenv('OCN_TRANSFER_HOST=127.0.0.1');
 runCli('plan',$clone,false);
 putenv('OCN_TRANSFER_HOST=localhost');
 $preview = runCli('plan', $clone);
+verify($preview['clone']['variant'] === $variant, 'Wrong edition');
+echo "PASS clone profile $variant\n";
 $proc = proc_open([PHP_BINARY,'/package/system/backup.php','transfer','apply'],
     [['pipe','r'],['file','/dev/null','w'],['file','/dev/null','w']], $pipes);
 try {
@@ -119,8 +121,10 @@ try {
 verify(!is_file('/tmp/interrupted/web/index.php'), 'Interrupted before opening');
 runCli('apply',$clone + ['confirm'=>$preview['confirm'],'tested'=>true],false);
 echo "PASS isolation, interrupted clone before sanitization, refused non-empty retry\n";
+}
 target('clonetest');
 $result = applyPlan($clone);
+verify(is_file('/tmp/clonetest/.ready') && !file_exists('/tmp/source-executed') && !is_file('/tmp/clonetest/web/extension/ocn_updater/install.json'), 'Seed isolation');
 verify($result['catalog'] && $result['admin_form'] && $result['orders'] === 1
     && $db->query("SELECT 1 FROM clonetest.oc_order o JOIN clonetest.oc_customer c ON o.customer_id=c.customer_id JOIN clonetest.oc_order_product p ON p.order_id=o.order_id WHERE c.customer_id=105 AND p.order_product_id=108")->num_rows === 1
     && !file_exists('/tmp/clonetest/storage/upload/secret.txt') && !file_exists('/tmp/clonetest/web/cron.php')
@@ -140,6 +144,48 @@ $registry->set('session', (object)['data'=>[]]);
 $user = new Opencart\System\Library\Cart\User($registry);
 verify(!$user->login('admin', $password) && $user->login('ocntest', $adminPass), 'Separate administrator login');
 echo "PASS isolated clone, synthetic relationships, OpenCart login, no source PII or documents\n";
+$server = proc_open([PHP_BINARY,'/package/system/backup.php','transfer','serve'],
+    [['file','/dev/null','r'],['file','/dev/null','w'],['file','/dev/null','w']],$pipes);
+try {
+    $until=time()+60;
+    while (!($socket = @fsockopen('127.0.0.1',49172))) {
+        verify(time() < $until && proc_get_status($server)['running'], 'Local isolated launcher');
+        usleep(50000);
+    }
+    fclose($socket);
+    $curl = curl_init();
+    curl_setopt_array($curl,[CURLOPT_TIMEOUT=>45, CURLOPT_RETURNTRANSFER=>true]);
+    foreach ([''=>200,'admin/'=>200,'config.php'=>404,'index.php?route=api/cart'=>403] as $route=>$status) {
+        curl_setopt($curl,CURLOPT_URL,$clone['url'].$route);
+        $html=curl_exec($curl);
+        verify(curl_getinfo($curl,CURLINFO_RESPONSE_CODE)===$status
+            && ($status!==200 || str_contains($html,'<strong>OCN TEST</strong>'))
+            && !str_contains($html,$targetPass), 'Launcher check '.$route);
+        if ($route==='' && is_dir('/capture')) {
+            $public = preg_replace('~<script\b[^>]*>.*?</script\s*>~is','',$html);
+            verify(!preg_match('/user_token|login_token|csrf|PRIVATE-CANARY|password=|api_token/i',$public)
+                && !str_contains($public,$adminPass) && !str_contains($public,$password), 'No secrets in storefront');
+            $web = '/tmp/clonetest/web';
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($web,FilesystemIterator::SKIP_DOTS)) as $file) {
+                $path = substr($file->getPathname(),strlen($web));
+                if (!preg_match('~^/(?:catalog/view/|extension/(?:opencart|ocn_theme_ai_simple)/catalog/view/|image/)[a-zA-Z0-9/_.-]+\.(?:css|png|gif|jpe?g|webp|ico|svg|woff2?|ttf)$~iD',$path)) continue;
+                verify(!$file->isLink() && $file->isFile(), 'Regular static file');
+                $asset = '/capture'.$path;
+                if (!is_dir(dirname($asset))) mkdir(dirname($asset),0700,true);
+                verify(copy($file->getPathname(),$asset),'Capture asset');
+            }
+            verify(file_put_contents('/capture/index.html',$public)===strlen($public),'Capture storefront');
+        }
+    }
+} finally {
+    rename('/tmp/clonetest/.ready','/tmp/clonetest/.closed');
+    $end=time()+5;
+    while (proc_get_status($server)['running'] && time()<$end) usleep(100000);
+    if (proc_get_status($server)['running']) proc_terminate($server);
+    proc_close($server);
+}
+echo "PASS guarded launcher, storefront, admin, denied config and API\n";
+if ($focused) exit;
 target('selection');
 mkdir('extension/unknown');
 file_put_contents('extension/unknown/test.php', '<?php exit;');

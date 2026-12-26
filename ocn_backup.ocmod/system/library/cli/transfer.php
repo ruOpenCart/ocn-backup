@@ -24,6 +24,10 @@ $ask = static function (string $label): string {
 };
 try {
     $action = $argv[1] ?? '';
+    if ($action === 'serve') {
+        fwrite(STDERR, Notice::text($lang).PHP_EOL);
+        exit(\OcnBackup\TransferSandbox::serve((string)getenv('OCN_TRANSFER_DIR')));
+    }
     Transfer::check(in_array($action, ['plan','apply','wizard'], true), 'action');
     $transfer = new Transfer();
     fwrite(STDERR, Notice::text($lang).PHP_EOL);

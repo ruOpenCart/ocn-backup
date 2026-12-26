@@ -1,5 +1,8 @@
-param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4', [ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[switch]$Preview)
+param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4', [ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[switch]$Preview,[switch]$Capture)
 $ErrorActionPreference='Stop'
+if ($Capture -and !$Preview) { throw 'Use -Capture only with -Preview' }
+if ($env:TRANSFER_ZIP -and $env:TRANSFER_ZIP -notmatch '^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.zip$') { throw 'Invalid local ZIP name' }
+if ($env:TRANSFER_CAPTURE_NAME -and $env:TRANSFER_CAPTURE_NAME -notmatch '^[a-zA-Z0-9_-]+$') { throw 'Invalid capture directory name' }
 Push-Location $PSScriptRoot
 $env:TRANSFER_PASS=[guid]::NewGuid().ToString('N').Substring(0,16)
 $env:TRANSFER_DB_IMAGE=$Image
@@ -9,6 +12,7 @@ if ($Preview) {
     $env:TRANSFER_CORE=if ($Variant -eq 'ai') {'stock'} else {$Variant}
     $env:TRANSFER_VARIANT=$Variant
     $dc+=@('-f','transfer_preview.yaml')
+    if ($Capture) { $dc+=@('-f','transfer_capture.yaml') }
 } elseif ($Variant -ne 'stock') {throw 'Variant fixtures require -Preview'}
 try {
     docker @dc up --pull never --abort-on-container-exit --exit-code-from test --attach test

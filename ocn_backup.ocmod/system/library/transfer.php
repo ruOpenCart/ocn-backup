@@ -36,7 +36,7 @@ final class Transfer {
         self::check(is_dir($target) && $target !== '/' && realpath($target) === $target
             && is_writable($target) && (fileperms($target) & 0777) === 0700, 'target');
         foreach ([$web,$storage,$vault,getenv('OCN_CLOUD_DIR'),getenv('OCN_CLOUD_AUTH_DIR'),getenv('OCN_RECOVERY_KIT'),
-            getenv('OCN_PROBE_DIR'),getenv('OCN_RESTORE_DIR')] as $root) {
+            getenv('OCN_PROBE_DIR'),getenv('OCN_RESTORE_DIR'),getenv('OCN_VAULT_KEYS'),getenv('OCN_VAULT_KIT'),getenv('OCN_VAULT_DIR')] as $root) {
             if (!$root) continue;
             $root = realpath($root);
             self::check($root && !str_starts_with("$target/", "$root/") && !str_starts_with("$root/", "$target/"), 'overlap');
@@ -101,7 +101,7 @@ final class Transfer {
         if ($clone) {
             $base = new TransferSource($this->vault, $this->files, $this->prefix,
                 (string)getenv('OCN_CLONE_SEED_ID'), (string)getenv('OCN_CLONE_SEED_SHA256'), true);
-            TransferClone::validate($source, $base);
+            $variant = TransferClone::validate($source, $base);
         }
         $tables = $request['tables'] ?? [];
         $paths = $request['files'] ?? [];
@@ -131,13 +131,15 @@ final class Transfer {
         }
         $bytes = $full ? $base->meta['files']['bytes'] : array_sum(array_column($selected, 'bytes'));
         $sql = array_sum(array_column(array_intersect_key($source->ranges, array_flip($all)), 'bytes'));
+        if ($clone) $sql = $base->meta['bytes'];
         self::check(disk_free_space($target) > $bytes + 16777216
             && disk_free_space($this->vault) > $sql + 16777216, 'disk');
         $url = $request['url'] ?? '';
+        if ($clone && $url === 'http://127.0.0.1/') $url = 'http://127.0.0.1:49172/';
         if ($full) {
             self::check(is_string($url) && filter_var($url, FILTER_VALIDATE_URL)
                 && preg_match('~^https?://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?/(?:[a-zA-Z0-9_-]+/)*$~D', $url)
-                && (!$clone || parse_url($url, PHP_URL_HOST) === '127.0.0.1'), 'url');
+                && (!$clone || TransferSandbox::validUrl($url)), 'url');
         } else self::check($url === '', 'url');
         $config = ['host'=>(string)getenv('OCN_TRANSFER_HOST'), 'port'=>(int)(getenv('OCN_TRANSFER_PORT') ?: 3306),
             'database'=>(string)getenv('OCN_TRANSFER_DATABASE'), 'user'=>(string)getenv('OCN_TRANSFER_USER'),
@@ -156,7 +158,7 @@ final class Transfer {
             'storage'=>"$target/storage/", 'db_credentials'=>'environment', 'settings'=>['config_url','config_ssl']];
         $plan['source_sql_bytes'] = $full ? $source->meta['bytes'] : $sql;
         $plan['inherited_files'] = array_keys(array_filter($selected, static fn($item) => $item['source'] !== $source->id));
-        if ($clone) $plan['clone'] = ['clean_base'=>$base->id,'source_files'=>false,'personal_data'=>false,
+        if ($clone) $plan['clone'] = ['variant'=>$variant,'clean_base'=>$base->id,'source_files'=>false,'personal_data'=>false,
             'admin'=>'ocntest','network'=>'loopback_only','relations'=>['customer','order','order_product','address','product']];
         $confirm = hash('sha256', json_encode([$plan, $source->digest, $base->digest, $config['host'], $config['port'],
             $config['user'], fileinode($target), stat($target)['dev']], JSON_THROW_ON_ERROR));
@@ -169,18 +171,24 @@ final class Transfer {
             if ($selected) $source->extractFiles($selected, $target);
             return ['state'=>'extracted','tables'=>$all,'files'=>count($selected)];
         }
-        $base->restoreAll($db, $target);
         $prefix = $this->prefix;
-        $synthetic = $clone ? TransferClone::populate($db, $source, $target) : null;
+        $synthetic = null;
+        if ($clone) {
+            $synthetic = TransferClone::populate($db, $source, $base, $target, $variant);
+        } else {
+            $base->restoreAll($db, $target);
+        }
         $stmt = $db->prepare("UPDATE ".$prefix."setting SET value=? WHERE store_id=0 AND code='config' AND serialized=0 AND "
             .chr(96)."key".chr(96)." IN ('config_url','config_ssl') AND value REGEXP '^https?://'");
         $stmt->execute([$url]);
         Rehearsal::configure($target, $config);
-        Rehearsal::smoke($target, $config, true);
+        if ($clone) TransferSandbox::smoke($target, $url, $variant);
+        else Rehearsal::smoke($target, $config, true);
         if ($clone) $db->query("DELETE FROM ".$prefix."session");
         $orders = (int)$db->query("SELECT COUNT(*) FROM ".$prefix."order")->fetch_row()[0];
         self::check($orders === $source->meta['tables'][$prefix.'order']['rows']
             && $db->query('SHOW TABLES')->num_rows === count($base->ranges), 'postcheck');
+        if ($clone) TransferSandbox::publish($target, $url);
         return ['state'=>'rehearsed','catalog'=>true,'admin_form'=>true,'orders'=>$orders,'synthetic'=>$synthetic,'switched'=>false];
     }
 }

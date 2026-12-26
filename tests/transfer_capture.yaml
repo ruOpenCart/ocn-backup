@@ -1,0 +1,4 @@
+services:
+  test:
+    volumes:
+      - ./screens/${TRANSFER_CAPTURE_NAME:-clone}-${TRANSFER_VARIANT}:/capture
