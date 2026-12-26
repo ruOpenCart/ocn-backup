@@ -1,0 +1,32 @@
+services:
+  shop:
+    image: ocn-php:${VAULT_PHP}
+    environment:
+      OCN_WEBROOT: /var/www/html
+      OCN_DB_HOST: db
+      OCN_DB_DATABASE: opencart
+      OCN_PREFIX: oc_
+      OCN_DB_USER: root
+      OCN_DB_PASSWORD: $TEST_PASSWORD
+      OCN_VAULT_KEYS: /var/www/vkeys
+      OCN_VAULT_KIT: /kit
+      OCN_PROBE_DIR: /var/www/autotrial
+      OCN_PROBE_USER: vaulttrial
+      OCN_PROBE_PASSWORD: '${TEST_PASSWORD}autotrial'
+      OCN_NOTIFY_EVENTS: probe
+      OCN_NOTIFY_EMAIL: vault@example.test
+    tmpfs:
+      - /small:size=12m
+  fresh:
+    image: ocn-php:${VAULT_PHP}
+    environment:
+      OCN_VAULT_KEYS: /var/www/vkeys
+      OCN_VAULT_KIT: /kit
+      OCN_DB_HOST: freshdb
+      OCN_DB_DATABASE: restored
+      OCN_PREFIX: oc_
+      OCN_DB_USER: root
+      OCN_DB_PASSWORD: $TEST_PASSWORD
+    volumes:
+      - ./vault.php:/tests/vault.php:ro
+      - ./vault_mock.php:/tests/vault_mock.php:ro
