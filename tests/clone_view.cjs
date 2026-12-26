@@ -32,7 +32,7 @@ const origin = 'http://127.0.0.1:49172';
       await page.goto(origin+'/');
       await page.evaluate(()=>document.fonts.ready);
       assert.ok(css>0,'Expected a local stylesheet');
-      await page.screenshot({path:'/output/beta120-'+variant+'.png',animations:'disabled'});
+      await page.screenshot({path:'/output/rc120-'+variant+'.png',animations:'disabled'});
       console.log('PASS static clone',variant,name,css,'stylesheets');
       await page.close();
     }

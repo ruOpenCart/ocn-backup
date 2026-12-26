@@ -1,7 +1,8 @@
 # Uses the stock.tar fixture from the stock 4.1.0.4 acceptance tests.
 # beta5 / rc1 verify a full restore of the final point. pair -Runs 2
 # measures A:B then B:A on the same fixture, including verification.
-param([ValidateSet('beta5','rc1','pair')][string]$Source='beta5',[ValidateRange(1,5)][int]$Runs=3)
+# With -Compare120 the baseline is 1.2.0-beta.1 from c0a223c.
+param([ValidateSet('beta5','rc1','pair')][string]$Source='beta5',[switch]$Compare120,[ValidateRange(1,5)][int]$Runs=3)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:TEST_PASSWORD=[guid]::NewGuid().ToString('N').Substring(0,16)
@@ -18,7 +19,8 @@ function Invoke-BenchCompose {
 try {
     $dir = New-Item -ItemType Directory -Path "screens/$p"
     if ($Source -ne 'rc1') {
-        git -C .. archive --format=tar -o "tests/screens/$p.tar" '8e6074a:ocn_backup.ocmod'
+        $tree = if ($Compare120) {'c0a223c:ocn_backup.ocmod'} else {'8e6074a:ocn_backup.ocmod'}
+        git -C .. archive --format=tar -o "tests/screens/$p.tar" $tree
         if ($LASTEXITCODE) {throw 'git archive'}
         tar -xf "screens/$p.tar" -C $dir
         if ($LASTEXITCODE) {throw 'tar'}
@@ -45,7 +47,8 @@ try {
     for($i=1; $i -le $Runs; $i++) {
         $sequence = if ($Source -ne 'pair') { $Source } elseif ($i%2) { 'beta5','rc1' } else { 'rc1','beta5' }
         foreach ($version in $sequence) {
-            Write-Output "Capture $version $i"
+            $label = if ($Compare120 -and $version -eq 'beta5') {'beta120'} else {$version}
+            Write-Output "Capture $label $i"
             Invoke-BenchCompose exec -T shop cat /proc/loadavg
             Invoke-BenchCompose exec -T --user www-data shop sh -ec 'if test -e /handoff/paused; then unlink /handoff/paused; fi'
             Invoke-BenchCompose exec -d --user www-data shop php -d auto_prepend_file= /tests/gate.php
@@ -71,6 +74,12 @@ try {
         $flags=if ($object -eq 'container') {'-aq'}else{'-q'}
         $left=docker $object ls $flags --filter "label=com.docker.compose.project=$p"
         if ($LASTEXITCODE -or $left) { throw "Check $object cleanup for $p" }
+    }
+    $root = (Resolve-Path "$PSScriptRoot/screens").Path
+    if ($dir -and $p -match '^bkbenchrc[a-f0-9]{10}$' -and (Resolve-Path -LiteralPath $dir.FullName).Path -eq (Join-Path $root $p)) {
+        Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+        $archive = Join-Path $root "$p.tar"
+        if (Test-Path -LiteralPath $archive) { Remove-Item -LiteralPath $archive }
     }
     Write-Output "PASS cleanup $p"
 }
