@@ -8,6 +8,17 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 
+// Keep the public CLI surface compatible with the 1.1.0 installer allowlist.
+if (in_array($argv[1] ?? '', ['transfer','vault','notify'], true)) {
+    array_shift($argv);
+    $argc = count($argv);
+    umask(0077);
+    ini_set('display_errors','0');
+    ini_set('zend.exception_ignore_args','1');
+    require __DIR__ . '/library/cli/' . $argv[0] . '.php';
+    exit;
+}
+
 require __DIR__ . '/library/kit/package.php';
 $version = Package::current()->version();
 if (($argv[1] ?? '') === 'version') {
@@ -41,7 +52,8 @@ try {
         'preview' => $engine->preview($argv[4] ?? 'database', array_slice($argv, 5), $options),
         'start', 'create' => $engine->start($argv[4] ?? 'database', array_slice($argv, 5), $options),
         'step' => $engine->step($argv[4], (int)$argv[5]),
-        'status' => $engine->status(),
+        'status' => $engine->overview(),
+        'compare' => $engine->compare($argv[4], $argv[5], $argv[6], $argv[7]),
         'verify-update' => $engine->verifyUpdate($argv[4], $argv[5]),
         'restore' => $engine->restore($argv[3], $argv[4]),
         default => throw new InvalidArgumentException()

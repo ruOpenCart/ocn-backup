@@ -87,7 +87,13 @@ final class History {
         return $text;
     }
 
-    public function capture(bool $git): array {
+    public function capture(bool $git, ?array $event = null): array {
+        if ($event !== null) {
+            self::check(in_array($event['operation'], ['install','uninstall','update'], true)
+                && in_array($event['stage'], ['before','after','failed'], true)
+                && preg_match('/^[a-zA-Z0-9_-]{1,128}$/D', $event['code']) === 1);
+            $event = array_intersect_key($event, array_flip(['operation','stage','code'])) + ['at'=>time()];
+        }
         $lock = ControlFile::open("$this->vault/.lock", 'c', 'history');
         try {
             self::check(flock($lock, LOCK_EX | LOCK_NB));
@@ -127,6 +133,13 @@ final class History {
             self::check($files > 0 && strlen($raw) <= 16777216
                 && disk_free_space($this->dir) > self::RESERVE + strlen($raw) + ($git ? $sourceBytes : 0));
             $indexHash = hash('sha256', $raw);
+            // Preserve a bounded audit trail without repeating the index and Git commit.
+            if ($event && ($revisions[0]['indexHash'] ?? null) === $indexHash && (!$git || $revisions[0]['commit'])) {
+                $revisions[0]['event'] = $event;
+                $revisions[0]['events'] = array_slice(array_merge([$event], $revisions[0]['events'] ?? []), 0, 20);
+                $this->saveRevisions($revisions);
+                return $this->status();
+            }
             $added = count(array_diff_key($index, $previous));
             $deleted = count(array_diff_key($previous, $index));
             $modified = count(array_diff_assoc($index, $previous)) - $added;
@@ -147,9 +160,11 @@ final class History {
                 $at = time();
                 array_unshift($revisions, compact('id','at','files','indexHash','skipped','added','modified','deleted',
                     'bytes','timing','gitBytes','gitMs','commit'));
-                $list = json_encode($revisions, JSON_THROW_ON_ERROR);
-                self::check(strlen($list) <= 8388608);
-                self::write("$this->dir/revisions.json", $list);
+                if ($event) {
+                    $revisions[0]['event'] = $event;
+                    $revisions[0]['events'] = [$event];
+                }
+                $this->saveRevisions($revisions);
             } catch (\Throwable $error) {
                 unlink($file);
                 throw $error;
@@ -158,6 +173,12 @@ final class History {
         } finally {
             fclose($lock);
         }
+    }
+
+    private function saveRevisions(array $revisions): void {
+        $list = json_encode($revisions, JSON_THROW_ON_ERROR);
+        self::check(strlen($list) <= 8388608);
+        self::write("$this->dir/revisions.json", $list);
     }
 
     public function changes(string $id, string $base): array {

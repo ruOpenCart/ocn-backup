@@ -1,0 +1,13 @@
+services:
+  shop:
+    environment:
+      OCN_HISTORY_AUTO: "1"
+      OCN_WEBROOT: /var/www/html
+      OCN_NOTIFY_TEST: isolated
+    volumes:
+      - ./auto_history.php:/tests/auto_history.php:ro
+      - ./notify.php:/tests/notify.php:ro
+  browser:
+    volumes:
+      - ./screens/${NOTIFY_RUN}.zip:/package.zip:ro
+      - ./screens/${NOTIFY_RUN}-demo.zip:/demo.zip:ro

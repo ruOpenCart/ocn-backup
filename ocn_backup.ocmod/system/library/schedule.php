@@ -123,6 +123,8 @@ final class Schedule {
     private function alert(array &$data, string $code, int $at, int $count = 1): void {
         array_unshift($data['alerts'], compact('code', 'at', 'count'));
         $data['alerts'] = array_slice($data['alerts'], 0, 30);
+        require_once __DIR__ . '/notify.php';
+        Notify::signal($code === 'probe' ? 'probe' : 'schedule', $code);
         if ($this->notify) {
             try {
                 ($this->notify)($code, $count);

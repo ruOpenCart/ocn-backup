@@ -5,13 +5,15 @@ namespace OcnBackup;
 
 /** Only fixed labels may reach the global OpenCart notification feed. */
 final class BackupAlert {
-    private const SERVICES = ['google'=>'Google Drive', 'dropbox'=>'Dropbox', 'yandex'=>'Яндекс Диск'];
+    private const SERVICES = ['google'=>'Google Drive', 'dropbox'=>'Dropbox', 'yandex'=>'Яндекс Диск',
+        's3'=>'S3', 'minio'=>'MinIO', 'webdav'=>'WebDAV', 'sftp'=>'SFTP'];
     private const ACTIONS = [
         'create'=>['Создание копии', 'Backup creation'],
         'schedule'=>['Копия по расписанию', 'Scheduled backup'],
         'upload'=>['Выгрузка', 'Upload'],
         'download'=>['Импорт или проверка', 'Import or verification'],
         'rotate'=>['Очистка старых копий', 'Retention'],
+        'probe'=>['Пробное восстановление', 'Trial restore'],
         'list'=>['Проверка хранилища', 'Storage check']
     ];
     private const REASONS = [
@@ -38,12 +40,15 @@ final class BackupAlert {
             'upload' => 'Не удалось отправить копию.',
             'download' => 'Не удалось получить или проверить копию.',
             'rotate' => 'Не удалось завершить очистку старых копий.',
+            'probe' => 'Не удалось выполнить пробное восстановление.',
             default => 'Не удалось проверить хранилище.'
         } : "$label failed.";
         return ['OCN Backup · ' . ($service ?: $label), "$failure $hint"];
     }
 
     public static function send(\mysqli $db, string $prefix, string $action, string $reason, string $provider = ''): void {
+        require_once __DIR__ . '/notify.php';
+        Notify::signal($action, $reason, $provider);
         try {
             if (!preg_match('/^[A-Za-z0-9_]+$/D', $prefix)) return;
             $lang = $db->query("SELECT value FROM `{$prefix}setting` WHERE store_id=0 AND `key`='config_language_admin' LIMIT 1")->fetch_row()[0] ?? 'en-gb';
