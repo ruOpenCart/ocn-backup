@@ -100,7 +100,7 @@ final class Rehearsal {
         }
     }
 
-    public static function smoke(string $release, array $config): void {
+    public static function smoke(string $release, array $config, bool $loginForm = false): void {
         $web = "$release/web";
         foreach (self::templates($release, $config) as $path => $text) {
             self::check(is_file($path) && file_get_contents($path) === $text);
@@ -128,11 +128,17 @@ require getcwd() . '/index.php';
 $html = ob_get_clean();
 if (defined('VERSION') && VERSION === '4.1.0.4' && in_array(http_response_code(), [false, 200], true)
     && is_string($html) && str_contains($html, '</html>')
-    && preg_match('~<div\s+id="(?:common-home|product-product)"~', $html)) {
+    && (defined('OCN_CHECK_LOGIN')
+        ? str_contains($html, 'name="username"') && str_contains($html, 'name="password"')
+        : preg_match('~<div\s+id="(?:common-home|product-product)"~', $html))) {
     file_put_contents('php://fd/3', 'OK');
 }
 PHP;
         self::run($web, ['-r', $script], true, $config['url']);
+        if ($loginForm) {
+            $admin = "define('OCN_CHECK_LOGIN', true);\n".$script;
+            self::run("$web/admin", ['-r', $admin], true, $config['url'].'admin/');
+        }
     }
 
     private static function run(string $web, array $args, bool $catalog, string $url = ''): void {
