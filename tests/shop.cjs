@@ -1,0 +1,436 @@
+const {chromium} = require('playwright');
+const fs = require('node:fs');
+const assert = require('node:assert/strict');
+const base = 'http://shop/admin/index.php?route=';
+const route = 'extension/ocn_backup/module/backup';
+let phase = 'launch';
+async function login(page, username) {
+  const request = page.request;
+  const login = await (await request.get(base + 'common/login')).text();
+  const token = login.match(/login_token=([a-zA-Z0-9]+)/)[1];
+  const result = await (await request.post(base + 'common/login.login&login_token=' + token,
+    {form:{username, password:process.env.TEST_PASSWORD}})).json();
+  const auth = result.redirect.match(/user_token=([a-zA-Z0-9]+)/)[1];
+  return path => base + path + '&user_token=' + auth;
+}
+async function run(browser) {
+  const page = await browser.newPage({viewport:{width:1440,height:1024},locale:'en-GB'});
+  page.setDefaultTimeout(30000);
+  const request = page.request;
+  if (process.env.ACCEPT_CASE) {
+    phase = 'storefront';
+    const home = await request.get('http://shop/');
+    assert.equal(home.status(),200);
+    const html = await home.text();
+    assert.ok(html.includes('</html>'));
+    if (process.env.ACCEPT_CASE==='ai') assert.ok(html.includes('extension/ocn_theme_ai_simple/'));
+  }
+  phase = 'login';
+  const url = await login(page, 'admin');
+  if (process.argv[2]==='remove-package') {
+    phase = 'remove-package';
+    const list = await (await request.get(url('marketplace/installer.list'))).text();
+    const id = list.split('<tr').find(row=>row.includes('OCN Backup')).match(/extension-install-(\d+)/)[1];
+    const removed = await request.get(url('marketplace/installer.uninstall')+'&extension_install_id='+id);
+    assert.ok((await removed.json()).success);
+    console.log('PASS package uninstall');
+    return;
+  }
+  const report = ['report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  if (!report) {
+  phase = 'upload';
+  const upload = await request.post(url('marketplace/installer.upload'), {multipart:{
+    file:{name:'ocn_backup.ocmod.zip', mimeType:'application/zip', buffer:fs.readFileSync('/package.zip')}
+  }});
+  assert.ok((await upload.json()).success);
+  phase = 'list';
+  const list = await (await request.get(url('marketplace/installer.list'))).text();
+  const id = list.split('<tr').find(row=>row.includes('OCN Backup')).match(/extension-install-(\d+)/)[1];
+  phase = 'install';
+  let next = url('marketplace/installer.install') + '&extension_install_id=' + id + '&page=1';
+  for (let i=0; next && i<20; i++) {
+    const step = await (await request.get(next)).json();
+    assert.ok(!step.error);
+    next = step.next?.replaceAll('&amp;', '&');
+  }
+  assert.ok(!next);
+  phase = 'module';
+  const response = await request.get(url('extension/module.install') + '&extension=ocn_backup&code=backup');
+  assert.ok((await response.json()).success);
+  console.log('PASS installed ZIP');
+  }
+  phase = 'editor';
+  const errors = [];
+  page.on('pageerror', err=>errors.push(err.name));
+  await page.goto(url(route));
+  const root = page.locator('#ocn-backup');
+  const openTab = async name => {
+    const tab = root.locator('[data-tab="'+name+'"]');
+    await tab.click();
+    assert.equal(await tab.getAttribute('aria-selected'),'true');
+    assert.ok(await page.locator('#bk-risk').isVisible());
+  };
+  assert.equal(await page.locator('#menu-ocn').count(), 1);
+  const csrf = await root.getAttribute('data-csrf');
+  const post = async (action, fields={}, status=200) => {
+    const timeout = ['step','download','restore'].includes(action) ? 120000 : 30000;
+    const res = await request.post(url(route+'.api'),{form:{action,csrf,...fields},timeout});
+    if (res.status()!==status) console.log('HTTP',action,res.status());
+    assert.equal(res.status(),status);
+    return action === 'download' ? res.body() : res.json();
+  };
+  phase = 'rights';
+  assert.equal(await root.getAttribute('data-create'),'1');
+  await post('start',{csrf:'invalid'},403);
+  phase='observer';
+  const observer = await browser.newPage();
+  const read = await login(observer,'observer');
+  await observer.goto(read(route));
+  const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff']) {
+    const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
+    assert.equal(res.status(),403);
+  }
+  await observer.close();
+  if (process.argv[2]?.startsWith('history-')) {
+    phase = 'history';
+    await post('capture',{csrf:'invalid'},403);
+    await openTab('history');
+    await page.check('#bk-git');
+    const response = page.waitForResponse(r=>r.url().includes('backup.api') && r.request().postData()?.includes('capture'));
+    await page.click('#bk-capture');
+    const result = await (await response).json();
+    assert.ok(result.revisions?.[0].commit);
+    if (!report) return;
+    const [now,old] = result.revisions;
+    const fields = {id:now.id,base:old.id};
+    await post('diff',{...fields,path:'../../config.php'},409);
+    await post('changes',{...fields,id:'../'},409);
+    const changes = (await post('changes',fields)).changes;
+    console.log('changes',changes.length);
+    assert.equal(changes.length,4);
+    assert.equal(changes.filter(x=>x.kind==='deleted').length,1);
+    assert.equal(changes.filter(x=>x.kind==='modified').length,1);
+    for(const lang of ['ru-ru','en-gb']){
+      phase='history '+lang;
+      await page.context().addCookies([{name:'language',value:lang,url:'http://shop/'}]);
+      await page.reload();
+      if (lang==='en-gb') await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+      await openTab('history');
+      const selectFile= async name=>page.locator('#bk-changes button').filter({hasText:name}).first().click();
+      await selectFile('markup.twig');
+      await page.waitForFunction(()=>document.querySelector('#bk-diff').textContent.includes('<script>'));
+      assert.equal(await page.locator('#bk-diff script').count(),0);
+      await page.selectOption('#bk-change-kind','modified');
+      await page.fill('#bk-change-search','shipping');
+      assert.equal(await page.locator('#bk-changes button').count(),1);
+      await page.fill('#bk-change-search','');
+      await page.selectOption('#bk-change-kind','all');
+      await selectFile('shipping.twig');
+      await page.waitForFunction(()=>document.querySelector('#bk-diff').textContent.includes('3 000'));
+      assert.equal((await page.locator('#bk-before').innerText()).length,64);
+      assert.equal((await page.locator('#bk-after').innerText()).length,64);
+      await page.evaluate(()=>document.fonts.ready);
+      await page.locator('#bk-history-panel').screenshot({path:'screens/history-'+lang+'.png',animations:'disabled'});
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.setViewportSize({width:1440,height:1024});
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS history UI, diff, escaped HTML, access, search, filters, mobile');
+    return;
+  }
+  if (['cloud','interrupted','cloud-install'].includes(process.argv[2])) {
+    phase = process.argv[2];
+    const {cloud} = await post('status');
+    assert.equal(cloud.mode,'mock');
+    assert.ok(!JSON.stringify(cloud).includes('synthetic'));
+    if (!report) return;
+    const states = Object.values(cloud.providers).map(p=>p.state);
+    assert.deepEqual(states, phase==='cloud' ? ['verified','verified','verified'] : ['paused','quota','revoked']);
+    for (const lang of phase==='cloud'?['en-gb','ru-ru']:['ru-ru']) {
+      await page.context().addCookies([{name:'language',value:lang,url:'http://shop/'}]);
+      await page.reload();
+      await openTab('cloud');
+      if (lang==='en-gb') await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+      await page.waitForSelector('#bk-cloud-mode');
+      await page.evaluate(()=>document.fonts.ready);
+      assert.equal(await page.locator('#bk-cloud [data-provider]').count(),3);
+      await page.locator('#bk-cloud').screenshot({path:'screens/'+phase+'-'+lang+'.png',animations:'disabled'});
+      const fragment = await page.locator('#bk-cloud').evaluate(panel=>panel.outerHTML);
+      const sanitized = fragment.replaceAll('<code>https://oauth.yandex.ru/verification_code</code>', '')
+        .replaceAll('placeholder="http://127.0.0.1:4387/callback"', '');
+      assert.ok(!/user_token|csrf|https?:|<script| on\w+=/i.test(sanitized));
+      fs.writeFileSync('screens/'+phase+'-'+lang+'.html',fragment);
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.setViewportSize({width:1440,height:1024});
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS UI',phase,states);
+    return;
+  }
+  if (process.argv[2]?.startsWith('probe-')) {
+    phase = process.argv[2];
+    const state = phase === 'probe-ok' ? 'passed' : 'failed';
+    if (state === 'passed') {
+      const planner = await browser.newPage();
+      const endpoint = await login(planner,'planner');
+      await planner.goto(endpoint(route));
+      assert.equal(await planner.locator('#bk-schedule').getAttribute('data-edit'),'1');
+      const csrf = await planner.locator('#ocn-backup').getAttribute('data-csrf');
+      assert.ok(await planner.locator('#bk-probe-days').isDisabled());
+      const attempt = await planner.request.post(endpoint(route+'.api'), {form:{
+        csrf,action:'schedule',enabled:'1',tested:'1',time:'03:00',profile:'full',daily:'7',weekly:'4',probe_days:'1'
+      }});
+      assert.equal(attempt.status(),403);
+      await planner.close();
+      console.log('PASS schedule operator without restore permission denied automatic trial');
+    }
+    const status = await post('status');
+    assert.equal(status.schedule.probe.state,state);
+    assert.equal(status.schedule.probe_days,7);
+    assert.ok(!JSON.stringify(status).match(/OCN_PROBE|point_ticket|ocnprobe|probe-secret/i));
+    for (const lang of ['en-gb','ru-ru']) {
+      await page.context().addCookies([{name:'language',value:lang,url:'http://shop/'}]);
+      await page.reload();
+      await openTab('schedule');
+      if (lang==='en-gb') await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+      await page.waitForSelector('#bk-probe-result[data-state="'+state+'"]');
+      assert.doesNotMatch(await page.locator('#bk-schedule').innerText(),/undefined|user_token|login_token|probe-secret/);
+      await page.evaluate(()=>document.fonts.ready);
+      await page.locator('#bk-schedule').screenshot({path:'screens/'+phase+'-'+process.env.ACCEPT_RUN+'-'+lang+'.png'});
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.setViewportSize({width:1440,height:1024});
+    }
+    assert.deepEqual(errors, []);
+    console.log('PASS trial report',state);
+    return;
+  }
+  if (['schedule','probe'].includes(process.argv[2])) {
+    phase = 'schedule settings';
+    const config = {time:'03:00',profile:'full',enabled:'1',daily:7,weekly:4};
+    await post('schedule', config, 403);
+    await post('schedule', {...config, tested:'1',time:'25:00'},409);
+    await post('schedule', {...config, tested:'1',daily:0},409);
+    await post('schedule', {...config, tested:'1',probe_days:2},409);
+    assert.equal((await post('status')).schedule.enabled,false);
+    await openTab('schedule');
+    await page.check('#bk-enabled');
+    await page.selectOption('#bk-schedule-profile','full');
+    if (process.argv[2]==='probe') await page.selectOption('#bk-probe-days','7');
+    await page.check('#bk-tested');
+    await page.click('#bk-save-schedule');
+    await page.waitForFunction(()=>document.querySelector('#bk-schedule-result').textContent.length>0);
+    const saved = (await post('status')).schedule;
+    assert.ok(saved.enabled && saved.profile==='full' && saved.next);
+    if (process.argv[2]==='probe') assert.equal(saved.probe_days,7);
+    console.log('PASS schedule permissions, validation, confirmation and save');
+    return;
+  }
+  if (report) {
+    phase = 'report';
+    const alerts = (await post('status')).schedule.alerts;
+    assert.equal(alerts.length,4);
+    for (const lang of ['en-gb','ru-ru']) {
+      await page.context().addCookies([{name:'language',value:lang,url:'http://shop/'}]);
+      await page.reload();
+      await openTab('schedule');
+      if (lang==='en-gb') await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+      await page.waitForSelector('#bk-alerts li');
+      await page.evaluate(()=>document.fonts.ready);
+      await page.locator('#bk-schedule').screenshot({path:'screens/schedule-'+lang+'.png',animations:'disabled'});
+      await page.setViewportSize({width:390,height:844});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.setViewportSize({width:1440,height:1024});
+    }
+    await page.click('#bk-acknowledge');
+    await page.waitForSelector('#bk-alerts',{state:'hidden'});
+    assert.equal((await post('status')).schedule.alerts.length,0);
+    assert.deepEqual(errors, []);
+    console.log('PASS RU/EN schedule, mobile, alerts and acknowledgment');
+    const removed = await request.get(url('extension/module.uninstall') + '&extension=ocn_backup&code=backup');
+    assert.ok((await removed.json()).success);
+    return;
+  }
+  console.log('PASS permissions and CSRF');
+  if (process.env.ACCEPT_RUN==='hosting') {
+    phase = 'web limits';
+    const limits = await post('diagnostics');
+    assert.equal(limits.memory,'64M');
+    assert.equal(limits.seconds,30);
+    assert.equal(limits.checks.enabled,false);
+    assert.equal(limits.checks.locks,true);
+    await page.context().addCookies([{name:'language',value:'ru-ru',url:'http://shop/'}]);
+    await page.reload();
+    await openTab('wizard');
+    await page.waitForSelector('#bk-w-host:not([hidden])');
+    assert.equal(await page.locator('#bk-w-memory').innerText(),'64M');
+    assert.equal(await page.locator('#bk-w-time').innerText(),'30 с');
+    await page.evaluate(()=>document.fonts.ready);
+    await root.screenshot({path:'screens/stable-hosting.png',animations:'disabled'});
+    await page.context().addCookies([{name:'language',value:'en-gb',url:'http://shop/'}]);
+    await page.reload();
+    console.log('PASS hosting diagnostics before changes');
+  }
+  phase = 'preview';
+  for (const profile of ['update','database']) assert.equal((await post('preview',{profile})).runnable,true);
+  const plan = await post('preview',{profile:'full'});
+  console.log('tables',plan.tables.length,plan.consistency,plan.files);
+  assert.equal(plan.consistency,'frozen');
+  assert.ok(plan.files.count > 1000);
+  assert.ok(plan.runnable && plan.tables.length>100);
+  phase='start';
+  const job = await post('start',{profile:'full',gzip:1});
+  await post('start',{profile:'database'},409);
+  phase='step';
+  const step = {id:job.id,cursor:0};
+  // Lose the first reply after the server commits the step, then discard
+  // the entire browser context. A fresh session must recover from the vault.
+  const transient = await browser.newPage({viewport:{width:1440,height:960}});
+  const address = await login(transient,'admin');
+  await transient.goto(address(route));
+  let first;
+  await transient.route(/backup\.api/, async interception => {
+    const data = interception.request().postData() || '';
+    if (!data.includes('name="action"\r\n\r\nstep')) return interception.continue();
+    const reply = await interception.fetch({timeout:120000});
+    first = await reply.json();
+    await interception.abort('connectionreset');
+  });
+  await transient.click('#bk-resume');
+  await transient.waitForSelector('#bk-error:not([hidden])',{timeout:120000});
+  assert.match(await transient.locator('#bk-error').innerText(),/No response from the server/);
+  await transient.waitForSelector('#bk-resume:not([hidden])');
+  if (process.env.ACCEPT_RUN==='hosting') {
+    await transient.locator('#content').screenshot({path:'screens/hosting-interruption.png',animations:'disabled'});
+  }
+  await transient.close();
+  assert.equal(first.state,'verifying');
+  assert.equal((await post('status')).job.id,job.id);
+  console.log('PASS lost step response, closed context, same job in another session');
+  assert.equal((await post('step',step)).cursor,first.cursor);
+  phase='resume';
+  await page.reload();
+  const resume = page.locator('#bk-resume');
+  await resume.waitFor();
+  assert.equal(await page.locator('#bk-state').innerText(), 'Verifying');
+  await resume.click();
+  await page.waitForSelector('#bk-copies details',{state:'attached',timeout:120000});
+  await openTab('copies');
+  await page.waitForSelector('#bk-copies details');
+  const copy = (await post('status')).copies[0];
+  assert.equal(copy.id,job.id);
+  assert.equal((await post('status')).copies.length,1);
+  assert.equal(copy.tables,plan.tables.length);
+  console.log('PASS resume + duplicate request',copy.bytes,'bytes');
+  phase='download';
+  assert.equal(copy.files,plan.files.count);
+  const sql = await post('download',{id:copy.id});
+  assert.equal(sql.length,copy.sql_bytes);
+  const gzip = await post('download',{id:copy.id,format:'data.sql.gz'});
+  assert.ok(require('node:zlib').gunzipSync(gzip).equals(sql));
+  phase='restore';
+  const trial = await post('restore',{id:copy.id,digest:copy.sha256});
+  assert.equal(trial.restored,copy.id);
+  assert.equal(trial.files,copy.files);
+  console.log('PASS download, trial restore');
+  phase='screens';
+  fs.mkdirSync('screens',{recursive:true});
+  const shot = async name => {
+    await page.evaluate(()=>document.fonts.ready);
+    const prefix = process.env.ACCEPT_RUN ? process.env.ACCEPT_RUN+'-' : '';
+    await page.locator('#content').screenshot({path:'screens/'+prefix+name+'.png', animations:'disabled'});
+  };
+  await page.context().addCookies([{name:'language',value:'ru-ru',url:'http://shop/'}]);
+  await page.reload();
+  await page.waitForSelector('#bk-copies details',{state:'attached'});
+  await openTab('create');
+  await page.waitForFunction(()=>Number(document.querySelector('#bk-total').textContent)>100);
+  assert.match(await page.locator('h1').innerText(), /Резервные копии/);
+  await page.locator('[data-profile=full]').click();
+  await page.locator('#bk-gzip').check();
+  await page.waitForFunction(()=>!document.querySelector('#bk-start').disabled);
+  assert.equal(await page.locator('#bk-risk').innerText(), 'Восстановление и откат могут привести к потере данных и остановке магазина. Сначала проверьте всю процедуру на тестовом магазине и сохраните независимую копию. Работайте с действующим магазином, только если понимаете последствия. Вы используете это ПО на свой страх и риск. Автор не несёт никакой ответственности.');
+  await shot('ru');
+  await openTab('copies');
+  await page.waitForSelector('#bk-copies details');
+  await shot('copies');
+  await openTab('create');
+  assert.ok(await page.locator('#bk-gzip').isChecked());
+  if (process.env.ACCEPT_RUN) {
+    await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+    await shot('ru-dark');
+    await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','light'));
+  }
+  await page.locator('[data-profile=custom]').click();
+  await page.locator('#bk-filter').selectOption('orders');
+  await page.locator('#bk-all').click();
+  await page.waitForFunction(()=>Number(document.querySelector('#bk-total').textContent)>1);
+  await page.locator('#bk-none').click();
+  await page.waitForFunction(()=>document.querySelector('#bk-total').textContent==='0');
+  await page.locator('#bk-filter').selectOption('catalog');
+  await page.locator('#bk-search').fill('oc_product');
+  await page.locator('#bk-tables input').first().check();
+  await page.locator('#bk-groups input[value=images]').check();
+  await page.locator('#bk-parent').selectOption(copy.id);
+  await page.locator('#bk-analysis').selectOption('json');
+  await page.waitForFunction(()=>document.querySelector('#bk-total').textContent==='1');
+  await page.locator('#bk-related summary').click();
+  assert.match(await page.locator('#bk-related').innerText(), /oc_product_description/);
+  await shot('custom');
+  await page.locator('#bk-start').click();
+  await page.waitForFunction(()=>document.querySelector('#bk-amount').textContent==='2');
+  const selected = (await post('status')).copies.find(c=>c.profile==='custom');
+  assert.equal(selected.tables,1);
+  assert.equal(selected.parent,copy.id);
+  assert.ok(selected.extras.includes('analysis.json'));
+  await page.waitForFunction(()=>!document.querySelector('#bk-refresh').disabled);
+  await openTab('copies');
+  await shot('chain');
+  await post('delete',{id:selected.id},403);
+  await post('delete',{id:copy.id,tested:'1'},409);
+  page.once('dialog',async dialog=>{
+    assert.match(dialog.message(), /тестовом магазине/);
+    await dialog.accept();
+  });
+  await page.locator('[data-action=delete]').click();
+  await page.waitForFunction(()=>document.querySelector('#bk-amount').textContent==='1');
+  await page.context().addCookies([{name:'language',value:'en-gb',url:'http://shop/'}]);
+  await page.reload();
+  await openTab('copies');
+  await page.waitForSelector('#bk-copies details');
+  await openTab('log');
+  if (process.env.ACCEPT_RUN) await shot('en');
+  await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+  assert.match(await page.locator('h1').innerText(), /Backups/);
+  assert.equal(await page.locator('#bk-risk').innerText(), 'Restoring or rolling back can cause data loss and downtime. Test the entire procedure on a test store first and keep an independent backup. Proceed on a live store only if you understand the consequences. You use this software at your own risk. The author accepts no liability whatsoever.');
+  await shot('en-dark');
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+  await openTab('create');
+  await shot('mobile');
+  assert.equal((await post('status')).copies.length,1);
+  console.log('PASS custom UI, delete, RU/EN, mobile width');
+  phase = 'uninstall';
+  const uninstallUrl = url('extension/module.uninstall') + '&extension=ocn_backup&code=backup';
+  if (process.env.ACCEPT_RUN?.startsWith('re2local-')) {
+    assert.ok((await (await request.get(uninstallUrl)).json()).error);
+    assert.equal((await post('status')).copies.length,1);
+    console.log('PASS RE2 refused unconfirmed removal');
+  }
+  const removed = await request.post(uninstallUrl,{form:{ocn_risk_ack:'1',ocn_keep:'1'}});
+  assert.ok((await removed.json()).success);
+  await post('start', {}, 403);
+  assert.deepEqual(errors, []);
+  console.log('PASS uninstall, revoked create');
+}
+(async()=>{
+  const executablePath = '/ms-playwright/'+fs.readdirSync('/ms-playwright').find(s=>s.startsWith('chromium-'))+'/chrome-linux64/chrome';
+  const browser = await chromium.launch({executablePath});
+  try { await run(browser); } finally {await browser.close();}
+})().catch(err=>{
+  console.error('FAIL',phase,err.name,err.stack.match(/shop\.cjs:\d+/)?.[0]);
+  process.exitCode=1;
+});

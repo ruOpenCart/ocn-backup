@@ -1,0 +1,7 @@
+services:
+  shop:
+    volumes:
+      - ./soak.php:/tests/soak.php:ro
+  browser:
+    volumes:
+      - ./screens/${SOAK_ARCHIVE:?Set the verified ZIP filename}:/package.zip:ro

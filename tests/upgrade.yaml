@@ -1,0 +1,13 @@
+services:
+  shop:
+    environment:
+      UPGRADE_FROM: ${UPGRADE_FROM}
+    volumes:
+      - ./upgrade.php:/opt/upgrade.php:ro
+      - ./upgrade.ini:/usr/local/etc/php/conf.d/zz-ocn-upgrade.ini:ro
+  browser:
+    environment:
+      UPGRADE_FROM: ${UPGRADE_FROM}
+    volumes:
+      - ./screens/${UPGRADE_RUN}.current.zip:/package.zip:ro
+      - ./screens/${UPGRADE_RUN}.previous.zip:/previous.zip:ro

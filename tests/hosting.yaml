@@ -1,0 +1,15 @@
+services:
+  shop:
+    volumes:
+      - ./screens/stock.tar:/core.tar:ro
+      - ./hosting.php:/opt/hosting.php:ro
+    command:
+      - sh
+      - -ec
+      - |
+        tr -d '\r' </shop.sh | sed '/^unset TEST_PASSWORD/i php -d auto_prepend_file= /opt/hosting.php setup' >/tmp/setup
+        exec bash /tmp/setup
+  browser:
+    environment:
+      ACCEPT_CASE: stock
+      ACCEPT_RUN: hosting

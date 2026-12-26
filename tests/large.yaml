@@ -1,0 +1,8 @@
+services:
+  shop:
+    environment:
+      OCN_BACKUP_DIR: /srv/large-vault
+      OCN_LARGE_TEST: isolated
+    volumes:
+      - ./screens/base1/ocn_backup.ocmod:/opt/beta1:ro
+      - ./screens/alpha8/ocn_backup.ocmod:/opt/alpha8:ro

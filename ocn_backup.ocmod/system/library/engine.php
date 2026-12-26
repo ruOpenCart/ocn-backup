@@ -1,0 +1,584 @@
+<?php
+declare(strict_types=1);
+
+namespace OcnBackup;
+
+use mysqli;
+use RuntimeException;
+use Throwable;
+
+require_once __DIR__ . '/snapshot.php';
+require_once __DIR__ . '/control_file.php';
+require_once __DIR__ . '/files.php';
+require_once __DIR__ . '/retention.php';
+require_once __DIR__ . '/probe.php';
+require_once __DIR__ . '/backup_alert.php';
+
+final class Engine {
+    use Retention;
+    use Probe;
+
+    private const RESERVE = 16777216;
+    private Snapshot $snapshot;
+
+    public function __construct(private mysqli $db, private string $vault, private string $version, private string $prefix, private array $roots = []) {
+        $this->requireTrue(realpath($vault) === $vault && is_dir($vault) && !(fileperms($vault) & 0077));
+        $this->snapshot = new Snapshot($db, $vault, $version);
+    }
+
+    public function notifyFailure(string $action, string $reason, string $provider = ''): void {
+        BackupAlert::send($this->db, $this->prefix, $action, $reason, $provider);
+    }
+
+    private function requireTrue(bool $ok, string $code = 'snapshot'): void {
+        if (!$ok) {
+            throw new RuntimeException($code);
+        }
+    }
+
+    private function validateId(string $id): void {
+        $this->requireTrue((bool)preg_match('/^[a-f0-9]{32}$/D', $id));
+    }
+
+    private function locked(callable $work): mixed {
+        $path = "$this->vault/.lock";
+        $lock = ControlFile::open($path, 'c');
+        try {
+            $this->requireTrue(flock($lock, LOCK_EX | LOCK_NB), 'busy');
+            return $work();
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    // Hold the locks through the entire version recheck and file switch.
+    public function whileIdle(callable $update): void {
+        require_once __DIR__ . '/cloud.php';
+        $this->locked(function () use ($update) {
+            $names = ['.schedule', '.update-point.json', '.console', '.rescue'];
+            foreach (['mock', 'live'] as $mode) {
+                foreach (Cloud::PROVIDERS as $provider) {
+                    $names[] = ".cloud-$mode-$provider";
+                    $names[] = ".cloud-$mode-$provider.queue";
+                }
+            }
+            $locks = [];
+            try {
+                foreach ($names as $name) {
+                    $lock = ControlFile::open("$this->vault/$name.lock", 'c');
+                    $locks[] = $lock;
+                    $this->requireTrue(flock($lock, LOCK_EX | LOCK_NB), 'busy');
+                }
+                $job = $this->load('job.json');
+                $this->requireTrue($job === null || in_array($job['state'] ?? '', ['done','failed'], true), 'busy');
+                $point = $this->load('.update-point.json');
+                $this->requireTrue(!(($point['state'] ?? '') === 'queued' && $point['created'] > time()-3600)
+                    && !(($point['state'] ?? '') === 'ready' && strtotime($point['receipt']['expires']) > time()), 'busy');
+                $rescue = $this->load('.rescue.json');
+                $this->requireTrue(!file_exists("$this->vault/.maintenance")
+                    && ($rescue['phase'] ?? '') !== 'switching', 'busy');
+                $update();
+            } finally {
+                foreach ($locks as $held) fclose($held);
+            }
+        });
+    }
+
+    // Readers see a complete state even while an unbuffered query owns the connection.
+    private function save(string $file, array $data): void {
+        $json = json_encode($data, JSON_THROW_ON_ERROR);
+        $tmp = "$this->vault/.$file.tmp";
+        if (is_file($tmp)) {
+            $this->requireTrue(unlink($tmp));
+        }
+        $stream = fopen($tmp, 'xb');
+        try {
+            $this->requireTrue(fwrite($stream, $json) === strlen($json) && fsync($stream), 'disk');
+        } finally {
+            fclose($stream);
+        }
+        $this->requireTrue(rename($tmp, "$this->vault/$file"), 'disk');
+    }
+
+    private function load(string $file): ?array {
+        $path = "$this->vault/$file";
+        $this->requireTrue(!is_link($path));
+        if (!is_file($path)) {
+            return null;
+        }
+        $this->requireTrue(Snapshot::regularFile($path));
+        return json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
+    }
+
+    private function log(string $id, string $action, string $result = 'ok'): void {
+        $log = $this->load('log.json') ?? [];
+        array_unshift($log, compact('id', 'action', 'result') + ['time' => gmdate('c')]);
+        $this->save('log.json', array_slice($log, 0, 100));
+    }
+
+    private function files(): Files {
+        return new Files($this->roots[0], $this->roots[1], $this->roots[2], $this->vault);
+    }
+
+    private function options(string $profile, array $input): array {
+        $code = ['core', 'extensions', 'themes', 'languages', 'configs'];
+        $full = [...$code, 'documents', 'images'];
+        $groups = match ($profile) {
+            'full' => $full,
+            'update' => $code,
+            'custom' => array_values(array_unique($input['groups'] ?? [])),
+            default => []
+        };
+        $this->requireTrue(!array_diff($groups, [...$full, 'logs']));
+        $parent = $input['parent'] ?? '';
+        if ($parent !== '') {
+            $this->validateId($parent);
+            $this->requireTrue(in_array('images', $groups, true));
+            $this->requireTrue(isset($this->metadata($parent)['files']['groups']['images']));
+        }
+        $structure = (bool)($input['structure'] ?? true);
+        $data = (bool)($input['data'] ?? true);
+        $gzip = (bool)($input['gzip'] ?? false);
+        $analysis = $input['analysis'] ?? 'none';
+        $this->requireTrue(in_array($analysis, ['none','csv','json'], true));
+        return compact('groups', 'parent', 'structure', 'data', 'gzip', 'analysis');
+    }
+
+    private function guarded(): bool {
+        return class_exists(Writers::class, false) && Writers::active($this->vault);
+    }
+
+    public function preview(string $profile, array $selection = [], array $input = []): array {
+        $this->requireTrue(in_array($profile, ['database', 'custom', 'update', 'full'], true));
+        $this->requireTrue((bool)preg_match('/^[a-zA-Z0-9_]+$/D', $this->prefix));
+        $tables = [];
+        $bytes = $count = 0;
+        $consistency = 'innodb-data-only';
+        $supported = true;
+        foreach ($this->db->query('SHOW TABLE STATUS') as $row) {
+            $name = $row['Name'];
+            if (!str_starts_with($name, $this->prefix)) {
+                continue;
+            }
+            $engine = $row['Engine'] ?? 'VIEW';
+            $selected = $profile !== 'custom' || in_array($name, $selection, true);
+            $size = (int)$row['Data_length'];
+            $suffix = substr($name, strlen($this->prefix));
+            $group = match (true) {
+                (bool)preg_match('/^(order|return|subscription|voucher|coupon)(_|$)/', $suffix) => 'orders',
+                (bool)preg_match('/^(product|category|attribute|option|filter|manufacturer|review|download)(_|$)/', $suffix) => 'catalog',
+                (bool)preg_match('/^(customer|address|cart|affiliate)(_|$)/', $suffix) => 'customers',
+                default => 'other'
+            };
+            $tables[] = compact('name', 'engine', 'selected', 'group') + ['bytes' => $size];
+            if ($selected) {
+                $count++;
+                $bytes += $size;
+                if ($engine !== 'InnoDB') {
+                    $consistency = 'partial';
+                }
+                if (!in_array($engine, ['MyISAM', 'InnoDB'], true) || !preg_match('/^[a-zA-Z0-9_]+$/D', $name)) {
+                    $supported = false;
+                }
+            }
+        }
+        $options = $this->options($profile, $input);
+        $guarded = $this->guarded();
+        $files = ['count' => 0, 'bytes' => 0, 'groups' => []];
+        if ($options['groups']) {
+            if ($guarded) {
+                $files = $this->files()->preview($options['groups']);
+            }
+            $consistency = $guarded ? 'frozen' : 'partial';
+        }
+        $free = disk_free_space($this->vault);
+        $required = $bytes * (2 + (int)$options['gzip'] * 2 + ($options['analysis'] !== 'none' ? 3 : 0));
+        $required += $files['bytes'] + self::RESERVE;
+        $bytes += $files['bytes'];
+        $runnable = $supported && $count && $free > $required && (!$options['groups'] || $guarded)
+            && ($profile !== 'custom' || count($selection) === $count)
+            && ($options['data'] || $options['structure']) && ($options['data'] || $options['analysis'] === 'none')
+            && (!in_array($profile, ['full','update'], true) || ($options['data'] && $options['structure']));
+        return compact('profile', 'tables', 'bytes', 'free', 'consistency', 'runnable', 'files', 'guarded') + $options;
+    }
+
+    private function checkpoint(array &$job): array {
+        $job['heartbeat'] = gmdate('c');
+        $this->save('job.json', $job);
+        return $job;
+    }
+
+    private function source(): string {
+        $identity = $this->db->query('SELECT DATABASE(), @@hostname, @@port')->fetch_row();
+        return hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+    }
+
+    public function start(string $profile, array $selection = [], array $input = []): array {
+        try {
+            return $this->begin($profile, $selection, $input, null);
+        } catch (Throwable $error) {
+            if ($error instanceof \mysqli_sql_exception || in_array($error->getMessage(), ['disk','I/O'], true)) {
+                $this->notifyFailure('create', $error instanceof \mysqli_sql_exception ? 'database' : $error->getMessage());
+            }
+            throw $error;
+        }
+    }
+
+    public function startPoint(string $ticket): array {
+        $this->validateId($ticket);
+        return $this->begin('full', [], [], null, $ticket);
+    }
+
+    private function begin(string $profile, array $selection, array $input, ?int $automatic, ?string $ticket = null): array {
+        return $this->locked(function () use ($profile, $selection, $input, $automatic, $ticket) {
+            $previous = $this->load('job.json');
+            if ($ticket !== null && ($previous['point_ticket'] ?? null) === $ticket) {
+                $this->requireTrue($previous['prefix'] === $this->prefix && $previous['source'] === $this->source());
+                return $previous;
+            }
+            if ($automatic !== null && ($previous['automatic'] ?? null) === $automatic
+                && $previous['profile'] === $profile && $previous['state'] !== 'failed') {
+                $this->requireTrue($previous['prefix'] === $this->prefix && $previous['source'] === $this->source());
+                if ($previous['state'] === 'done') {
+                    $entry = $this->load('.automatic.json')[$previous['id']] ?? null;
+                    $this->requireTrue($entry && $entry['timestamp'] === $automatic);
+                    $this->verifiedPoint($previous['id'], $entry);
+                }
+                return $previous;
+            }
+            $this->requireTrue(!$previous || in_array($previous['state'], ['done', 'failed'], true), 'busy');
+            $plan = $this->preview($profile, $selection, $input);
+            $this->requireTrue($plan['runnable']);
+            $engines = [];
+            foreach ($plan['tables'] as $table) {
+                if ($table['selected']) {
+                    $engines[$table['name']] = $table['engine'];
+                }
+            }
+            $id = bin2hex(random_bytes(16));
+            $job = compact('id', 'profile', 'engines') + $this->options($profile, $input) + [
+                'skipRows' => [$this->prefix . 'session'],
+                'core' => defined('VERSION') ? VERSION : (getenv('OCN_CORE_VERSION') ?: 'unknown'),
+                'prefix' => $this->prefix, 'source' => $this->source(), 'consistency' => $plan['consistency'],
+                'cursor' => 0, 'state' => 'pending', 'processed' => 0, 'total' => count($engines),
+                'bytes' => 0, 'verified' => 0
+            ];
+            if ($ticket !== null) {
+                $job['point_ticket'] = $ticket;
+                $job['files_total'] = $plan['files']['count'] ?? 0;
+            }
+            if ($automatic !== null) {
+                $job['automatic'] = $automatic;
+                if ($job['consistency'] === 'partial') {
+                    $job['consistency'] = 'frozen';
+                }
+            }
+            $this->log($id, 'start');
+            return $this->checkpoint($job);
+        });
+    }
+
+    private function clearStage(string $id, bool $retainObjects = false): void {
+        $stage = "$this->vault/.$id";
+        clearstatcache(true);
+        $this->requireTrue(!is_link($stage));
+        if (is_dir($stage)) {
+            $this->requireTrue(realpath($stage) === $stage);
+            if (!$retainObjects && is_dir("$stage/files")) {
+                $this->files()->remove($id);
+            }
+            foreach (['data.sql', 'manifest.json', 'files.ndjson', 'data.sql.gz', 'analysis.csv', 'analysis.json'] as $file) {
+                $path = "$stage/$file";
+                $this->requireTrue(!is_link($path));
+                if (file_exists($path)) {
+                    $this->requireTrue(Snapshot::regularFile($path) && unlink($path));
+                }
+            }
+            if (!$retainObjects) $this->requireTrue(rmdir($stage));
+        }
+    }
+
+    private function metadata(string $id, bool $staged = false): array {
+        $dir = $this->vault . '/' . ($staged ? '.' : '') . $id;
+        foreach (['manifest.json', 'data.sql'] as $file) {
+            $this->requireTrue(Snapshot::regularFile("$dir/$file"));
+        }
+        $raw = file_get_contents("$dir/manifest.json");
+        $meta = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+        $this->requireTrue($meta['format'] === 1 && $meta['id'] === $id && $meta['bytes'] === filesize("$dir/data.sql"));
+        $meta['sha256'] = hash('sha256', $raw);
+        return $meta;
+    }
+
+    public function step(string $id, int $cursor, ?string $ticket = null): array {
+        $this->validateId($id);
+        return $this->locked(function () use ($id, $cursor, $ticket) {
+            $job = $this->load('job.json');
+            $this->requireTrue($job && $job['id'] === $id && $job['prefix'] === $this->prefix
+                && ($job['point_ticket'] ?? null) === $ticket
+                && $cursor >= 0 && $cursor <= $job['cursor']);
+            if ($cursor < $job['cursor'] || in_array($job['state'], ['done', 'failed'], true)) {
+                return $job;
+            }
+            $this->requireTrue($job['source'] === $this->source());
+            try {
+                if ($cursor === 0) {
+                    // After an interrupted transaction no row cursor is trustworthy.
+                    $this->clearStage($id, !empty($job['groups']) && $job['state'] === 'running');
+                    $job['state'] = 'running';
+                    $progress = function (int $processed, int $bytes) use (&$job) {
+                        $this->requireTrue(disk_free_space($this->vault) > self::RESERVE, 'disk');
+                        $job['processed'] = $processed;
+                        $job['bytes'] = $bytes;
+                        $this->checkpoint($job);
+                    };
+                    $progress(0, 0);
+                    $job['sha256'] = $this->capture($job, $progress, function (int $count, int $reused) use (&$job) {
+                        $job['files_processed'] = $count;
+                        $job['reused_bytes'] = $reused;
+                        $this->checkpoint($job);
+                    });
+                    $job['state'] = 'verifying';
+                } else {
+                    $this->verifyBlock($job);
+                }
+            } catch (Throwable $error) {
+                $job['state'] = 'failed';
+                $job['error'] = match (true) {
+                    $error->getMessage() === 'disk' => 'disk',
+                    $error instanceof \mysqli_sql_exception => 'database',
+                    $cursor > 0 => 'verify',
+                    default => 'snapshot'
+                };
+                if (!isset($job['automatic'])) $this->notifyFailure('create', $job['error']);
+                try {
+                    $this->clearStage($id);
+                } finally {
+                    $this->checkpoint($job);
+                    $this->log($id, 'create', 'error');
+                }
+                throw $error;
+            }
+            $job['cursor']++;
+            $this->checkpoint($job);
+            if ($job['state'] === 'done') {
+                $this->log($id, 'create');
+            }
+            return $job;
+        });
+    }
+
+    private function capture(array $job, callable $progress, callable $fileProgress): string {
+        if (!$job['groups']) {
+            if (isset($job['automatic']) && $job['consistency'] === 'frozen') {
+                $job['locked'] = true;
+                return $this->readLocked($job, fn () => $this->snapshot->stage($job, $progress));
+            }
+            return $this->snapshot->stage($job, $progress);
+        }
+        $this->requireTrue($this->guarded());
+        // Pre-copy while the store is live. Only a complete match under both
+        // locks permits the SQL dump. Any drift aborts the unpublished stage.
+        $files = $this->files();
+        $stage = "$this->vault/.{$job['id']}";
+        $this->requireTrue((is_dir($stage) || mkdir($stage,0700)) && realpath($stage) === $stage && !(fileperms($stage) & 0077));
+        $job['file_manifest'] = $files->capture($job['id'], $job['groups'], $job['parent'], $fileProgress);
+        $job['locked'] = true;
+        return $this->snapshot->stage($job, $progress, function (callable $dump) use ($files, $job) {
+            return Writers::pause(fn() => $this->readLocked($job, function () use ($files, $job, $dump) {
+                $files->unchanged($job['id'], $job['file_manifest']);
+                return $dump();
+            }));
+        });
+    }
+
+    private function readLocked(array $job, callable $work): mixed {
+        $locks = [];
+        foreach (array_keys($job['engines']) as $name) {
+            $this->requireTrue((bool)preg_match('/^[A-Za-z0-9_]+$/D', $name));
+            $locks[] = "`$name` READ";
+        }
+        $this->db->query('SET SESSION lock_wait_timeout=15');
+        $this->db->query('LOCK TABLES ' . implode(',', $locks));
+        try {
+            return $work();
+        } finally {
+            $this->db->query('UNLOCK TABLES');
+        }
+    }
+
+    private function verifyBlock(array &$job): void {
+        $id = $job['id'];
+        $stage = "$this->vault/.$id";
+        $final = "$this->vault/$id";
+        // A worker may have stopped after atomic publication but before its checkpoint.
+        $published = is_dir($final);
+        $meta = $this->metadata($id, !$published);
+        $this->requireTrue(hash_equals($job['sha256'], $meta['sha256']) && $meta['bytes'] === $job['bytes']);
+        $index = $job['cursor'] - 1;
+        $offset = $job['verified'];
+        $length = min(Snapshot::BLOCK, $meta['bytes'] - $offset);
+        $path = ($published ? $final : $stage) . '/data.sql';
+        $data = file_get_contents($path, false, null, $offset, $length);
+        $this->requireTrue(strlen($data) === $length && hash_equals($meta['blocks'][$index], hash('sha256', $data)));
+        $job['verified'] += $length;
+        if ($job['verified'] === $meta['bytes']) {
+            Snapshot::verifyExtras($published ? $final : $stage, $meta);
+            if (!empty($meta['files'])) {
+                $this->files()->verify($id, $meta['files'], !$published);
+            }
+            $this->requireTrue($published || rename($stage, $final));
+            if (isset($job['automatic'])) {
+                $this->registerAutomatic($job);
+            }
+            $job['bytes'] = $this->size($meta);
+            $job['state'] = 'done';
+            $job['tables'] = $meta['tables'];
+        }
+    }
+
+    private function size(array $meta): int {
+        return $meta['bytes'] + ($meta['files']['stored_bytes'] ?? 0) + ($meta['files']['index']['bytes'] ?? 0)
+            + array_sum(array_column($meta['extras'] ?? [], 'bytes'));
+    }
+
+    public function cloudArchive(string $id, string $digest, string $path, string $key, bool $import): void {
+        $this->validateId($id);
+        require_once __DIR__ . '/cloud_archive.php';
+        $this->locked(function () use ($id, $digest, $path, $key, $import) {
+            $target = "$this->vault/$id";
+            $stage = "$this->vault/.$id";
+            if ($import) {
+                $this->requireTrue(!file_exists($target) && !is_link($target) && !file_exists($stage) && !is_link($stage));
+            }
+            try {
+                if ($import) {
+                    CloudArchive::unpack($path, $stage, $key);
+                }
+                $meta = $this->verifiedPoint($id, null, $import);
+                $this->requireTrue(hash_equals($meta['sha256'], $digest) && $meta['prefix'] === $this->prefix
+                    && empty($meta['files']['parent']) && $this->compatible($meta));
+                if ($import) {
+                    $this->requireTrue(rename($stage, $target));
+                } else {
+                    $this->requireTrue(disk_free_space($this->vault) > $this->size($meta) + self::RESERVE);
+                    CloudArchive::pack($target, $path, $key);
+                }
+            } finally {
+                if ($import && is_dir($stage)) {
+                    $this->clearStage($id);
+                }
+            }
+        });
+    }
+
+    public function status(): array {
+        $copies = [];
+        $automatic = $this->load('.automatic.json') ?? [];
+        foreach (scandir($this->vault) as $id) {
+            if (!preg_match('/^[a-f0-9]{32}$/D', $id)) {
+                continue;
+            }
+            try {
+                $meta = $this->metadata($id);
+                $copies[] = [
+                    'automatic' => isset($automatic[$id]),
+                    'id' => $id, 'sha256' => $meta['sha256'], 'bytes' => $this->size($meta),
+                    'sql_bytes' => $meta['bytes'], 'extras' => array_keys($meta['extras'] ?? []),
+                    'structure' => $meta['structure'] ?? true, 'data' => $meta['data'] ?? true,
+                    'files' => $meta['files']['count'] ?? 0, 'images' => isset($meta['files']['groups']['images']),
+                    'parent' => $meta['files']['parent'] ?? '',
+                    'completed' => $meta['completed'], 'consistency' => $meta['consistency'],
+                    'profile' => $meta['profile'] ?? 'database', 'tables' => count($meta['tables'])
+                ];
+                unset($meta);
+            } catch (Throwable) {
+                continue;
+            }
+        }
+        usort($copies, static fn ($a, $b) => strcmp($b['completed'], $a['completed']));
+        return ['job' => $this->load('job.json'), 'copies' => $copies, 'log' => $this->load('log.json') ?? []];
+    }
+
+    private function action(string $id, string $action, callable $operation): mixed {
+        $this->validateId($id);
+        return $this->locked(function () use ($id, $action, $operation) {
+            try {
+                $result = $operation();
+            } catch (Throwable $error) {
+                $this->log($id, $action, 'error');
+                throw $error;
+            }
+            $this->log($id, $action);
+            return $result;
+        });
+    }
+
+    public function delete(string $id): array {
+        return $this->action($id, 'delete', function () use ($id) {
+            $index = $this->load('.automatic.json') ?? [];
+            if (isset($index[$id])) {
+                $this->protectLast($id, $index);
+            }
+            $rescue = $this->load('.rescue.json');
+            $this->requireTrue(!in_array($id, [$rescue['id'] ?? null, $rescue['checkpointId'] ?? null], true));
+            $job = $this->load('job.json');
+            if ($job && !in_array($job['state'], ['done','failed'], true)) {
+                $this->requireTrue(($job['parent'] ?? '') !== $id && $job['id'] !== $id);
+            }
+            foreach (scandir($this->vault) as $other) {
+                if (preg_match('/^[a-f0-9]{32}$/D', $other)) {
+                    $meta = $this->metadata($other);
+                    $this->requireTrue(($meta['files']['parent'] ?? '') !== $id);
+                    if (!empty($meta['files'])) {
+                        $this->files()->verify($other, $meta['files'], false);
+                    }
+                }
+            }
+            $this->removePoint($id, $index);
+            return ['deleted' => $id];
+        });
+    }
+
+    public function restore(string $id, string $digest): array {
+        return $this->action($id, 'restore', function () use ($id, $digest) {
+            $meta = $this->metadata($id);
+            $this->requireTrue(hash_equals($meta['sha256'], $digest) && ($meta['structure'] ?? true));
+            if (!empty($meta['files'])) {
+                $target = getenv('OCN_RESTORE_DIR');
+                $this->requireTrue($target && realpath($target) === $target && is_dir($target)
+                    && !(fileperms($target) & 0077) && count(scandir($target)) === 2);
+                foreach ([...$this->roots, $this->vault] as $root) {
+                    $this->requireTrue(!str_starts_with($target . '/', $root . '/'));
+                }
+                $this->requireTrue(disk_free_space($target) > $meta['files']['bytes'] + self::RESERVE);
+                $this->files()->verify($id, $meta['files'], false);
+            }
+            // Do not retain two decoded copies of a large file index during SQL import.
+            unset($meta);
+            $result = $this->snapshot->restore($id, $digest);
+            if (isset($target)) {
+                $meta = $this->metadata($id);
+                $this->requireTrue(hash_equals($meta['sha256'], $digest));
+                $this->files()->restore($id, $meta['files'], $target);
+                $result['files'] = $meta['files']['count'];
+            }
+            return $result;
+        });
+    }
+
+    public function download(string $id, string $format = 'data.sql'): string {
+        return $this->action($id, 'download', function () use ($id, $format) {
+            $meta = $this->metadata($id);
+            if ($format !== 'data.sql') {
+                $this->requireTrue(in_array($format, ['data.sql.gz','analysis.csv','analysis.json'], true)
+                    && isset($meta['extras'][$format]));
+                Snapshot::verifyExtras("$this->vault/$id", $meta);
+                return "$this->vault/$id/$format";
+            }
+            $path = "$this->vault/$id/data.sql";
+            $this->requireTrue(hash_equals($meta['sql_sha256'], hash_file('sha256', $path)));
+            return $path;
+        });
+    }
+}

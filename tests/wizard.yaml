@@ -1,0 +1,4 @@
+services:
+  browser:
+    volumes:
+      - ./screens/wizard.zip:/package.zip:ro

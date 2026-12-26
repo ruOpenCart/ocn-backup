@@ -1,0 +1,19 @@
+services:
+  shop:
+    volumes:
+      - ./screens/center5-${ACCEPT_CASE}-updater.zip:/opt/updater5.zip:ro
+      - handoff:/handoff
+      - ./center5-worker.php:/opt/worker.php:ro
+      - ./center5.php:/opt/center5.php:ro
+    command:
+      - sh
+      - -ec
+      - tr -d '\r' </shop.sh | sed '/^install -d/i php /opt/center5.php setup' >/tmp/setup && exec bash /tmp/setup
+  browser:
+    volumes:
+      - ./screens/center5-${ACCEPT_CASE}-updater.zip:/updater.zip:ro
+      - handoff:/handoff
+      - ./screens/center5-${ACCEPT_CASE}.zip:/package.zip:ro
+
+volumes:
+  handoff:

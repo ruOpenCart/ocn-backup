@@ -1,0 +1,7 @@
+services:
+  shop:
+    volumes:
+      - ./screens/stock.tar:/core.tar:ro
+  fresh:
+    volumes:
+      - ./loss.php:/tests/loss.php:ro

@@ -1,0 +1,9 @@
+services:
+  shop:
+    volumes:
+      - ./probe5.php:/tests/probe5.php:ro
+      - ./security5.php:/tests/security5.php:ro
+    environment:
+      OCN_PROBE_DIR: /var/www/autotrial
+      OCN_PROBE_USER: audit5
+      OCN_PROBE_PASSWORD: ${TEST_PASSWORD}probe-secret

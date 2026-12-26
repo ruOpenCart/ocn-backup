@@ -1,0 +1,5 @@
+services:
+  shop:
+    volumes:
+      - ./screens/updater5.zip:/opt/center.zip:ro
+      - ../ocn_backup.ocmod.zip:/opt/current.zip:ro

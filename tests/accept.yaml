@@ -1,0 +1,21 @@
+services:
+  db:
+    image: ${ACCEPT_DB}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${TEST_PASSWORD}
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: opencart
+    healthcheck:
+      test: ["CMD-SHELL", "if command -v healthcheck.sh >/dev/null; then healthcheck.sh --connect --innodb_initialized; else MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot opencart -e 'SELECT 1' >/dev/null; fi"]
+  shop:
+    image: ocn-php:${ACCEPT_PHP}
+    volumes:
+      - ./screens/${ACCEPT_CORE}.tar:/core.tar:ro
+      - ./theme8.sh:/tests/theme8.sh:ro
+      - ./screens/theme8.zip:/tmp/theme8.zip:ro
+    environment:
+      ACCEPT_CASE: ${ACCEPT_CASE}
+  browser:
+    environment:
+      ACCEPT_CASE: ${ACCEPT_CASE}
+      ACCEPT_RUN: ${ACCEPT_RUN}

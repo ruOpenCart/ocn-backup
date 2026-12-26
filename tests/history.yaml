@@ -1,0 +1,16 @@
+services:
+  gitseed:
+    image: node:16-bullseye
+    volumes:
+      - gittools:/tools
+    command: ["cp","/usr/bin/git","/tools/git"]
+  shop:
+    environment:
+      OCN_HISTORY_GIT: "1"
+      OCN_GIT_BIN: /tools/git
+    volumes:
+      - gittools:/tools:ro
+      - ./:/tests:ro
+      - ../ocn_backup.ocmod:/ocn_backup.ocmod:ro
+volumes:
+  gittools:

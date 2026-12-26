@@ -1,0 +1,56 @@
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: ${TEST_PASSWORD:?Set a random temporary 16-character hex password}
+      MARIADB_DATABASE: opencart
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+  shop:
+    image: ocn-php:8.1.34
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./core.tar:/core.tar:ro
+      - ./shop.sh:/shop.sh:ro
+      - ../ocn_backup.ocmod/system/guard.php:/opt/guard.php:ro
+      - ./audit.php:/opt/audit.php:ro
+      - ./month.php:/tests/month.php:ro
+      - ./cron.php:/tests/cron.php:ro
+      - ../../language/ocn_language_russian.ocmod:/ru:ro
+    environment:
+      TEST_PASSWORD: ${TEST_PASSWORD}
+      OCN_BACKUP_DIR: /var/www/vault
+      OCN_RESTORE_DIR: /var/www/rehearsal
+      OCN_WRITERS_GUARDED: "1"
+      OCN_RESTORE_DATABASE: probe
+      OCN_RESTORE_USER: trial
+      OCN_RESTORE_PASSWORD: ${TEST_PASSWORD}trial
+    command: ["sh", "-c", "tr -d '\\r' </shop.sh >/tmp/setup && exec bash /tmp/setup"]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit((int)!@fsockopen('127.0.0.1', 80));"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+  browser:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    depends_on:
+      shop:
+        condition: service_healthy
+    environment:
+      TEST_PASSWORD: ${TEST_PASSWORD}
+      NODE_PATH: /pw
+    working_dir: /tests
+    volumes:
+      - ./:/tests
+      - ../ocn_backup.ocmod.zip:/package.zip:ro
+      - ${PW_MODULES:?Set the local node_modules path}:/pw:ro
+networks:
+  default:
+    internal: true

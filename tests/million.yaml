@@ -1,0 +1,9 @@
+services:
+  shop:
+    environment:
+      OCN_BACKUP_DIR: /srv/large-vault
+      OCN_LARGE_TEST: isolated
+    volumes:
+      - million:/srv
+volumes:
+  million:

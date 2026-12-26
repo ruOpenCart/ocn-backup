@@ -1,0 +1,190 @@
+<?php
+declare(strict_types=1);
+
+namespace OcnBackup;
+
+// The traversal visits web before storage and sorts the names within each directory.
+trait FileIndex {
+    // Only valid for this capture in this process. Never trust a saved tree hash.
+    private ?array $pendingTree = null;
+
+    private static function addLeaf(\HashContext $tree, string $name, array $entry): void {
+        hash_update($tree, implode("\0", [$name, $entry['group'], $entry['bytes'], $entry['sha256']]) . "\0");
+    }
+    private static function comparePaths(string $a, string $b): int {
+        return strcmp(str_replace('/', "\0", substr($a, 0, 4) === 'web/' ? '0'.$a : '1'.$a),
+            str_replace('/', "\0", substr($b, 0, 4) === 'web/' ? '0'.$b : '1'.$b));
+    }
+
+    private static function merge(\Iterator $old, \Generator $new): \Generator {
+        while ($old->valid() || $new->valid()) {
+            $order = !$old->valid() ? 1 : (!$new->valid() ? -1 : self::comparePaths($old->key(), $new->key()));
+            yield ($order <= 0 ? $old->key() : $new->key()) => [
+                $order <= 0 ? $old->current() : null, $order >= 0 ? $new->current() : null
+            ];
+            if ($order <= 0) $old->next();
+            if ($order >= 0) $new->next();
+        }
+    }
+
+    // A null value is an image removed since the parent snapshot.
+    public static function entries(string $dir, array $files, bool $includeRemoved = false): \Generator {
+        if (!isset($files['index'])) {
+            yield from $files['entries'];
+            return;
+        }
+        self::check(!isset($files['entries']) && $files['index']['format'] === 1);
+        $path = $dir . DIRECTORY_SEPARATOR . 'files.ndjson';
+        self::check(self::digest($path) === $files['index']['sha256'] && filesize($path) === $files['index']['bytes']);
+        $input = fopen($path, 'rb');
+        $last = null;
+        $hash = hash_init('sha256');
+        try {
+            while (($line = fgets($input, 65537)) !== false) {
+                self::check(str_ends_with($line, "\n"));
+                hash_update($hash, $line);
+                $row = json_decode($line, true, 8, JSON_THROW_ON_ERROR);
+                self::check(is_array($row) && array_is_list($row) && count($row) === 2 && is_string($row[0]));
+                [$name, $entry] = $row;
+                self::validate($name);
+                self::check($last === null || self::comparePaths($last, $name) < 0);
+                $last = $name;
+                if ($entry !== null) {
+                    self::check(is_array($entry) && is_int($entry['bytes']) && $entry['bytes'] >= 0);
+                    self::id($entry['source']);
+                }
+                if ($includeRemoved || $entry !== null) yield $name => $entry;
+            }
+            self::check(feof($input) && hash_final($hash) === $files['index']['sha256']);
+        } finally {
+            fclose($input);
+        }
+    }
+
+    private function live(array $groups, bool $packing = false): \Generator {
+        foreach (['web' => $this->root, 'storage' => $this->storage] as $base => $directory) {
+            foreach ($this->walk($directory, $base, $groups) as $name => [$file, $group]) {
+                $size = filesize($file);
+                $data = null;
+                if ($packing && $group === 'images' && $size > 0 && $size <= ImagePack::LIMIT) {
+                    self::check(self::canonical($file) && is_file($file) && stat($file)['nlink'] === 1);
+                    $data = file_get_contents($file,false,null,0,$size+1);
+                    self::check(is_string($data) && strlen($data) === $size);
+                }
+                yield $name => [$file, ['group'=>$group,'bytes'=>$size,'sha256'=>$data === null ? self::digest($file) : hash('sha256',$data)], $data];
+            }
+        }
+    }
+
+    public function differences(string $id, array $files, bool $staged = false): \Generator {
+        $old = self::entries(dirname($this->directory($id, $staged)), $files);
+        foreach (self::merge($old, $this->live($files['groups'])) as $name => [$entry,$actual]) {
+            if (!$entry || !$actual || array_diff_assoc($actual[1],$entry)) yield $name;
+        }
+    }
+
+    public function inventory(array $groups): \Generator {
+        foreach ($this->live(array_fill_keys($groups, true)) as $name => [, $entry]) {
+            yield $name => $entry['sha256'];
+        }
+    }
+
+    public function capture(string $id, array $groups, string $parent = '', ?callable $progress = null): array {
+        $this->pendingTree = null;
+        $tree = hash_init('sha256');
+        $directory = $this->directory($id, true);
+        self::check(self::canonical(dirname($directory)) && !is_link($directory));
+        $stale = [];
+        if (is_dir($directory)) {
+            self::check(self::canonical($directory));
+            foreach (new \FilesystemIterator($directory) as $object) {
+                self::check(preg_match('/^[a-f0-9]{64}$/D',$object->getFilename()) === 1 &&
+                    !$object->isLink() && $object->isFile() && stat($object->getPathname())['nlink'] === 1);
+                $stale[$object->getFilename()] = true;
+            }
+        } else {
+            self::check(mkdir($directory,0700));
+        }
+        $pack = new ImagePack();
+        $reused = 0;
+        self::check(!array_diff($groups, self::GROUPS));
+        $groups = array_fill_keys($groups, ['count'=>0,'bytes'=>0]);
+        $old = new \EmptyIterator();
+        $parentHash = '';
+        if ($parent !== '') {
+            self::check(isset($groups['images']));
+            [$old, $parentHash] = $this->parent($parent, null, [$id=>true]);
+        }
+        $path = dirname($directory) . DIRECTORY_SEPARATOR . 'files.ndjson';
+        $out = fopen($path, 'xb');
+        $count = $bytes = $stored = $deleted = 0;
+        $hash = hash_init('sha256');
+        try {
+            self::check(chmod($path,0600));
+            foreach (self::merge($old, $this->live($groups,true)) as $name => [$previous, $actual]) {
+                if (!$actual) {
+                    if ($previous['group'] !== 'images') continue;
+                    $entry = null;
+                    $deleted++;
+                } else {
+                    [$file, $entry, $data] = $actual;
+                    $group = $entry['group'];
+                    $count++;
+                    $bytes += $entry['bytes'];
+                    $groups[$group]['count']++;
+                    $groups[$group]['bytes'] += $entry['bytes'];
+                    if ($group === 'images' && ($previous['sha256'] ?? '') === $entry['sha256']) {
+                        $entry = $previous;
+                    } else {
+                        if ($data !== null) {
+                            $entry['offset'] = $pack->append($directory,$data,$reused);
+                            unset($stale[ImagePack::name()]);
+                        } else {
+                            $key = hash('sha256',$name);
+                            $reused += self::copy($file,$directory . DIRECTORY_SEPARATOR . $key,$entry,isset($stale[$key]));
+                            unset($stale[$key]);
+                        }
+                        $stored += $entry['bytes'];
+                        $entry['source'] = $id;
+                    }
+                    self::addLeaf($tree, $name, $entry);
+                }
+                $line = json_encode([$name,$entry], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES)."\n";
+                self::check(strlen($line) <= 65536 && fwrite($out,$line) === strlen($line));
+                hash_update($hash,$line);
+                if ($progress && $actual && $count % 512 === 0) $progress($count,$reused);
+            }
+            $pack->finish();
+            foreach ($stale as $key => $_) self::check(unlink($directory . DIRECTORY_SEPARATOR . $key));
+            if ($progress) $progress($count,$reused);
+            self::check(fsync($out));
+        } finally {
+            fclose($out);
+        }
+        $files = compact('count','bytes','groups','parent','deleted') + [
+            'index'=>['format'=>1,'bytes'=>filesize($path),'sha256'=>hash_final($hash)],
+            'parent_sha256'=>$parentHash, 'stored_bytes'=>$stored
+        ];
+        $this->pendingTree = [$id, $files, hash_final($tree)];
+        return $files;
+    }
+
+    public function unchanged(string $id, array $files, bool $staged = true): void {
+        if ($staged && $this->pendingTree && $id === $this->pendingTree[0] && $files === $this->pendingTree[1]) {
+            $path = dirname($this->directory($id, true)) . DIRECTORY_SEPARATOR . 'files.ndjson';
+            self::check(self::digest($path) === $files['index']['sha256'] && filesize($path) === $files['index']['bytes']);
+            $tree = hash_init('sha256');
+            foreach (['web'=>$this->root, 'storage'=>$this->storage] as $base=>$directory) {
+                foreach ($this->walk($directory, $base, $files['groups'], true) as $name=>[$file, $group]) {
+                    $size = filesize($file);
+                    $digest = hash_file('sha256', $file);
+                    self::check(is_int($size) && is_string($digest));
+                    self::addLeaf($tree, $name, ['group'=>$group,'bytes'=>$size,'sha256'=>$digest]);
+                }
+            }
+            self::check(hash_final($tree) === $this->pendingTree[2]);
+            return;
+        }
+        foreach ($this->differences($id, $files, $staged) as $change) self::check(false);
+    }
+}

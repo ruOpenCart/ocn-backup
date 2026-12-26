@@ -1,0 +1,479 @@
+{{ header }}
+<link rel="stylesheet" href="../extension/ocn_backup/admin/view/stylesheet/backup.css?v={{ version|url_encode }}&amp;ui=13">
+{{ column_left }}<div id="content">
+  <div class="page-header">
+    <div class="container-fluid">
+      <h1>{{ heading_title }}</h1>
+      <ol class="breadcrumb">
+        {% for breadcrumb in breadcrumbs %}
+          <li class="breadcrumb-item"><a href="{{ breadcrumb.href }}">{{ breadcrumb.text }}</a></li>
+        {% endfor %}
+      </ol>
+    </div>
+  </div>
+  {% set t = backup_ui %}
+  <div id="ocn-backup" class="container-fluid" data-api="{{ api|e }}" data-csrf="{{ csrf|e }}"
+       data-labels="{{ t|json_encode|e }}" data-create="{{ can_create ? 1 : 0 }}" data-files-restore="{{ files_restore_enabled ? 1 : 0 }}">
+    <div class="bk-head">
+      <span><i class="fa-solid fa-hard-drive"></i> {{ t.local }}</span>
+      <span>OCN Backup &nbsp; {{ version|e }} &nbsp; <button type="button" id="bk-refresh" class="btn btn-light btn-sm"><i class="fa-solid fa-rotate"></i> {{ t.refresh }}</button></span>
+    </div>
+    <div id="bk-error" class="alert alert-danger" role="alert" hidden></div>
+    <aside id="bk-risk" class="alert alert-warning" role="note">{{ risk_notice|e }}</aside>
+    {% if backup_alerts %}
+      <section class="bk-inbox" id="bk-inbox" aria-labelledby="bk-inbox-title">
+        <div class="bk-flex">
+          <strong id="bk-inbox-title"><i class="fa-solid fa-bell" aria-hidden="true"></i> {{ t.unread_backup }}</strong>
+          <a href="{{ notification_link }}">{{ t.all_notifications }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+        </div>
+        {% for item in backup_alerts %}
+          <div class="bk-incident" data-notice="{{ item.notification_id }}">
+            <a href="{{ item.href }}"><b>{{ item.title|e }}</b></a><span>{{ item.text|e }}</span><small>{{ item.date_added|e }}</small>
+          </div>
+        {% endfor %}
+      </section>
+      <dialog id="bk-notice" aria-labelledby="bk-notice-title">
+        <form method="dialog" class="bk-flex"><strong id="bk-notice-title"></strong><button class="btn-close" aria-label="{{ t.notice_close }}"></button></form>
+        <p></p>
+      </dialog>
+    {% endif %}
+    <section id="bk-task" aria-live="polite" hidden>
+      <div class="bk-flex"><strong id="bk-state"></strong><span id="bk-progress"></span></div>
+      <progress max="100" value="0"></progress>
+      <button type="button" class="btn btn-outline-primary btn-sm" id="bk-resume" hidden>{{ t.resume }}</button>
+    </section>
+    <div class="bk-tabs" role="tablist" aria-label="{{ heading_title|e }}">
+      {% for key, icon in {create:'plus',copies:'box-archive',schedule:'calendar-days',cloud:'cloud',history:'code-branch',log:'clock-rotate-left',wizard:'list-check',version:'circle-info'} %}
+        {% if key != 'history' or can_history %}
+          <button type="button" role="tab" data-tab="{{ key }}" id="bk-tab-{{ key }}" aria-controls="bk-page-{{ key }}"
+                  aria-selected="{{ loop.first ? 'true' : 'false' }}" tabindex="{{ loop.first ? 0 : -1 }}" {% if key == 'schedule' or key == 'cloud' %}hidden{% endif %}>
+            <i aria-hidden="true" class="fa-solid fa-{{ icon }}"></i>{{ t['tab_' ~ key] }}{% if key == 'copies' %}<span id="bk-amount"></span>{% endif %}
+          </button>
+        {% endif %}
+      {% endfor %}
+    </div>
+    <div role="tabpanel" id="bk-page-create" aria-labelledby="bk-tab-create" tabindex="0">
+      <div class="bk-grid">
+        <section>
+          <h2>{{ t.profile }}</h2>
+          <div class="bk-options">
+            {% for key, icon in {database:'database', update:'shield-halved', full:'store', custom:'sliders'} %}
+              <button type="button" data-profile="{{ key }}" aria-pressed="{{ key == 'database' ? 'true' : 'false' }}">
+                <i class="fa-solid fa-{{ icon }}"></i>
+                <span><b>{{ t[key] }}</b><small>{{ t[key ~ '_info'] }}</small></span>
+                <span class="bk-radio"></span>
+              </button>
+            {% endfor %}
+          </div>
+          <div class="bk-settings">
+            <div id="bk-groups" hidden>
+              <b>{{ t.files }}</b>
+              <div class="bk-group-list">
+                {% for group in ['core','extensions','themes','languages','configs','documents','images','logs'] %}
+                  <label><input class="form-check-input" type="checkbox" value="{{ group }}"> {{ t[group] }}</label>
+                {% endfor %}
+              </div>
+            </div>
+            <div id="bk-delta" hidden>
+              <label for="bk-parent">{{ t.images }}</label>
+              <select id="bk-parent" class="form-select"></select>
+              <small>{{ t.delta_info }}</small>
+            </div>
+            <div class="bk-flex">
+              <b>SQL</b>
+              <label><input type="checkbox" id="bk-structure" class="form-check-input" checked> {{ t.structure }}</label>
+              <label><input type="checkbox" id="bk-data" class="form-check-input" checked> {{ t.data }}</label>
+              <label><input type="checkbox" id="bk-gzip" class="form-check-input"> SQL.GZ</label>
+            </div>
+            <div class="bk-flex">
+              <label for="bk-analysis">{{ t.analysis }}</label>
+              <select id="bk-analysis" class="form-select">
+                <option value="none">{{ t.skip }}</option>
+                <option value="csv">CSV</option>
+                <option value="json">JSON</option>
+              </select>
+            </div>
+            <small id="bk-data-warning" hidden>{{ t.data_warning }}</small>
+          </div>
+          <details id="bk-details">
+            <summary>{{ t.selection }} <span id="bk-count"></span></summary>
+            <div id="bk-custom" hidden>
+              <p>{{ t.deps }}</p>
+              <select id="bk-filter" class="form-select mb-2" aria-label="{{ t.table_group }}">
+                {% for key in ['table_group','orders','catalog','customers','other'] %}
+                  <option value="{{ key }}">{{ t[key] }}</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn-light btn-sm" id="bk-all">{{ t.all }}</button>
+              <button type="button" class="btn btn-light btn-sm" id="bk-none">{{ t.none }}</button>
+            </div>
+            <input type="search" class="form-control" id="bk-search" placeholder="{{ t.search }}" aria-label="{{ t.search }}">
+            <div id="bk-tables"></div>
+          </details>
+        </section>
+        <section class="bk-plan">
+          <h2>{{ t.plan }}</h2>
+          <dl>
+            <div><dt>{{ t.tables }}</dt><dd id="bk-total">—</dd></div>
+            <div><dt>{{ t.files }}</dt><dd id="bk-files">—</dd></div>
+            <div><dt>{{ t.estimate }}</dt><dd id="bk-bytes">—</dd></div>
+            <div><dt>{{ t.free }}</dt><dd id="bk-free">—</dd></div>
+          </dl>
+          <div id="bk-breakdown" hidden></div>
+          <p id="bk-info" aria-live="polite"></p>
+          <details id="bk-related" hidden><summary>{{ t.related }} <b></b></summary><small></small></details>
+          <button type="button" class="btn btn-primary" id="bk-start" disabled><i class="fa-solid fa-plus"></i> {{ t.create }}</button>
+          {% if not can_create %}<small>{{ t.no_create }}</small>{% endif %}
+        </section>
+      </div>
+    </div>
+    <div role="tabpanel" id="bk-page-copies" aria-labelledby="bk-tab-copies" tabindex="0" hidden>
+      <section class="bk-history">
+        <h2>{{ t.copies }}</h2>
+        <div id="bk-copies"></div>
+        {% if can_restore and not restore_enabled %}<small>{{ t.disabled_restore }}</small>{% endif %}
+      </section>
+    </div>
+    <div role="tabpanel" id="bk-page-schedule" aria-labelledby="bk-tab-schedule" tabindex="0" hidden>
+      <details id="bk-schedule" data-edit="{{ can_schedule ? 1 : 0 }}">
+        <summary>
+          <b><i class="fa-regular fa-calendar-days"></i> {{ t.schedule }}</b>
+          <span id="bk-schedule-status"></span>
+          <span id="bk-alert-count" role="status" hidden></span>
+          <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+        </summary>
+        <div class="bk-schedule-body">
+          <div id="bk-alerts" hidden>
+            <div class="bk-flex">
+              <strong><i class="fa-solid fa-triangle-exclamation"></i> {{ t.alerts }}</strong>
+              {% if can_schedule %}<button id="bk-acknowledge" type="button" class="btn btn-sm btn-light" disabled>{{ t.acknowledge }}</button>{% endif %}
+            </div>
+            <ul></ul>
+          </div>
+          <dl class="bk-schedule-stats">
+            {% for name in ['next','last','kept','removed'] %}
+              <div><dt>{{ t[name] }}</dt><dd id="bk-{{ name }}">—</dd></div>
+            {% endfor %}
+          </dl>
+          <form id="bk-schedule-form" autocomplete="off">
+            <fieldset id="bk-schedule-fields" disabled>
+              <div class="form-check form-switch">
+                <input type="checkbox" role="switch" class="form-check-input" id="bk-enabled">
+                <label class="form-check-label" for="bk-enabled">{{ t.automatic }}</label>
+              </div>
+              <small>{{ t.cron }}</small>
+              <code>php extension/ocn_backup/system/cron.php</code>
+              <div class="bk-schedule-inputs">
+                <label>{{ t.profile }}
+                  <select class="form-select" id="bk-schedule-profile">
+                    <option value="database">{{ t.database }}</option>
+                    <option value="full">{{ t.full }}</option>
+                  </select>
+                </label>
+                <label>{{ t.time }} <input type="time" required class="form-control" id="bk-time"></label>
+                <label>{{ t.daily }} <input type="number" min="1" max="31" required class="form-control" id="bk-daily"></label>
+                <label>{{ t.weekly }} <input type="number" min="0" max="12" required class="form-control" id="bk-weekly"></label>
+              </div>
+              <div class="bk-probe">
+                <label><i class="fa-solid fa-shield-halved"></i> {{ t.probe_title }}
+                  <select id="bk-probe-days" class="form-select" {% if not can_restore %}disabled{% endif %}>
+                    {% for days in [0,1,7,30] %}<option value="{{ days }}">{{ t['probe_' ~ days] }}</option>{% endfor %}
+                  </select>
+                </label>
+                <div>
+                  <strong id="bk-probe-result" role="status"></strong>
+                  <small>{{ t.probe_help }}</small>
+                </div>
+              </div>
+              {% if can_schedule %}
+                <div id="bk-rotation-risk" hidden>
+                  <p>{{ t.rotation_warning }}</p>
+                  <label><input type="checkbox" class="form-check-input" id="bk-tested"> {{ t.tested }}</label>
+                </div>
+                <button type="submit" id="bk-save-schedule" class="btn btn-primary">{{ t.save_schedule }}</button>
+              {% endif %}
+            </fieldset>
+          </form>
+          <div id="bk-schedule-result" role="status"></div>
+        </div>
+      </details>
+    </div>
+    <div role="tabpanel" id="bk-page-cloud" aria-labelledby="bk-tab-cloud" tabindex="0" hidden>
+      <details id="bk-cloud" hidden>
+        <summary>
+          <b><i class="fa-solid fa-cloud"></i> {{ t.cloud }}</b>
+          <span id="bk-cloud-mode"></span>
+          <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+        </summary>
+        <div class="bk-cloud-body">
+          <p>{{ t.cloud_experimental }}</p>
+          <div id="bk-cloud-message"></div>
+          <div class="bk-providers">
+            {% for provider in ['yandex','google','dropbox'] %}
+              <div data-provider="{{ provider }}">
+                <div class="bk-provider-title">
+                  <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+                    {% if provider == 'yandex' %}
+                      <circle cx="16" cy="16" r="16" fill="#1475ff"/>
+                      <path d="M9 23a5.5 5.5 0 0 1-.4-11A7.5 7.5 0 0 1 23 14a4.5 4.5 0 1 1 0 9Z" fill="white"/>
+                    {% elseif provider == 'google' %}
+                      <path d="M1 21 11 4h10L11 21Z" fill="#14a05a"/>
+                      <path d="m11 4 10 0 10 17H21Z" fill="#fbbc04"/>
+                      <path d="M1 21h30l-5 8H6Z" fill="#4285f4"/>
+                      <path d="m11 4 5 8.5L21 4Z" fill="#ea4335"/>
+                      <path d="m1 21 5 8 5-8Z" fill="#08783e"/>
+                      <path d="m21 21 5 8 5-8Z" fill="#2352af"/>
+                    {% else %}
+                      <path fill="#2874ff" d="m8 3 8 5-8 5-8-5Zm16 0 8 5-8 5-8-5ZM8 13l8 5-8 5-8-5Zm16 0 8 5-8 5-8-5Zm-8 6 8 5-8 5-8-5Z"/>
+                    {% endif %}
+                  </svg>
+                  <div><b>{{ t['cloud_' ~ provider] }}</b><span class="bk-provider-state"></span></div>
+                </div>
+                <dl>
+                  <div><dt>{{ t.cloud_count }}</dt><dd data-count></dd></div>
+                  <div><dt>{{ t.cloud_at }}</dt><dd data-at></dd></div>
+                  <div><dt>{{ t.cloud_progress }}</dt><dd data-bytes></dd></div>
+                </dl>
+                <progress value="0" max="1" aria-label="{{ t.cloud_progress }}"></progress>
+                {% if can_cloud %}
+                  <div class="bk-connect" hidden>
+                    <span data-connection role="status"></span>
+                    <details>
+                      <summary>{{ t.cloud_connect }}</summary>
+                      <small data-reconnect hidden>{{ t.cloud_reconnect_hint }}</small>
+                      <p>{{ t.cloud_access }}</p>
+                      <form method="post" autocomplete="off" data-setup>
+                        <div data-config>
+                          <label>{{ provider == 'dropbox' ? t.cloud_app_key : 'Client ID' }}
+                            <input type="text" data-field="client_id" class="form-control" required maxlength="192" spellcheck="false" autocapitalize="none">
+                          </label>
+                          {% if provider != 'dropbox' %}
+                            <label>Client Secret
+                              <input type="password" data-field="client_secret" class="form-control" required maxlength="256" autocomplete="new-password">
+                            </label>
+                          {% endif %}
+                          {% if provider == 'yandex' %}
+                            <small>{{ t.cloud_callback }} <code>https://oauth.yandex.ru/verification_code</code></small>
+                          {% else %}
+                            <label>Redirect URI
+                              <input type="url" data-field="redirect_uri" class="form-control" required maxlength="255" spellcheck="false" placeholder="http://127.0.0.1:4387/callback">
+                            </label>
+                            <small>{{ t.cloud_loopback }}</small>
+                          {% endif %}
+                        </div>
+                        <small data-existing hidden>{{ t.cloud_existing }}</small>
+                        <button type="submit" class="btn btn-primary">{{ t.cloud_authorize }}</button>
+                      </form>
+                      <form method="post" autocomplete="off" data-exchange hidden>
+                        <a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{ t.cloud_open }}</a>
+                        <p>{{ provider == 'yandex' ? t.cloud_code_help : t.cloud_url_help }}</p>
+                        <label>{{ provider == 'yandex' ? t.cloud_code : t.cloud_url }}
+                          <input type="password" data-field="code" class="form-control" required maxlength="8192" autocomplete="off">
+                        </label>
+                        <button type="submit" class="btn btn-primary">{{ t.cloud_finish }}</button>
+                        <button type="button" data-restart class="btn btn-light">{{ t.cloud_restart }}</button>
+                      </form>
+                    </details>
+                    <div role="alert" class="text-danger"></div>
+                  </div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          </div>
+          {% if can_cloud %}
+            <section id="bk-cloud-manager" hidden>
+              <div class="bk-cloud-toolbar">
+                <label for="bk-cloud-service">{{ t.cloud_service }}</label>
+                <select class="form-select" id="bk-cloud-service">
+                  {% for provider in ['yandex','google','dropbox'] %}
+                    <option value="{{ provider }}">{{ t['cloud_' ~ provider] }}</option>
+                  {% endfor %}
+                </select>
+                <button type="button" id="bk-cloud-list" class="btn btn-outline-primary"><i class="fa-solid fa-rotate" aria-hidden="true"></i> {{ t.cloud_list }}</button>
+              </div>
+              <div id="bk-cloud-worker" class="alert alert-warning" hidden>
+                {{ t.cloud_worker }} <code>php extension/ocn_backup/system/cloud.php worker</code>
+                <small></small>
+              </div>
+              <small id="bk-cloud-setup-off" hidden>{{ t.cloud_setup_off }}</small>
+              <div id="bk-cloud-result" role="status"></div>
+              <div id="bk-cloud-job" class="bk-cloud-toolbar" hidden>
+                <strong role="status"></strong>
+                {% if can_download %}<button type="button" class="btn btn-outline-primary btn-sm" id="bk-cloud-resume" hidden>{{ t.cloud_resume }}</button>{% endif %}
+              </div>
+              <small id="bk-cloud-disconnected" hidden>{{ t.cloud_disconnected }}</small>
+              {% if can_download %}
+                <div class="bk-cloud-grid">
+                  <div>
+                    <label for="bk-cloud-source">{{ t.cloud_source }}</label>
+                    <div class="bk-cloud-toolbar">
+                      <select class="form-select" id="bk-cloud-source"></select>
+                      <button type="button" class="btn btn-primary" id="bk-cloud-upload"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> {{ t.cloud_upload }}</button>
+                    </div>
+                    <small>{{ t.cloud_source_hint }}</small>
+                  </div>
+                  {% if can_schedule %}
+                    <form id="bk-cloud-config" autocomplete="off" data-rotate="{{ can_delete ? 1 : 0 }}">
+                      <div class="form-check form-switch">
+                        <input type="checkbox" role="switch" class="form-check-input" id="bk-cloud-auto">
+                        <label class="form-check-label" for="bk-cloud-auto">{{ t.cloud_auto }}</label>
+                      </div>
+                      <div class="bk-cloud-toolbar">
+                        <label for="bk-cloud-keep">{{ t.cloud_keep }}</label>
+                        <input id="bk-cloud-keep" class="form-control" type="number" required min="0" max="100" step="1" value="0">
+                        <button type="submit" id="bk-cloud-save" class="btn btn-outline-primary">{{ t.cloud_save }}</button>
+                      </div>
+                      <small>{{ t.cloud_keep_hint }}</small>
+                      <div id="bk-cloud-risk" class="alert alert-warning" hidden>
+                        <p></p>
+                        <label><input type="checkbox" class="form-check-input" id="bk-cloud-tested"> {{ t.tested }}</label>
+                      </div>
+                      <small id="bk-cloud-permission" hidden>{{ t.cloud_keep_permission }}</small>
+                      <small id="bk-cloud-schedule-off" hidden>{{ t.cloud_schedule_off }}</small>
+                    </form>
+                  {% endif %}
+                </div>
+              {% endif %}
+              <h3>{{ t.cloud_points }}</h3>
+              <small>{{ t.cloud_import_hint }}</small>
+              <div id="bk-cloud-points" data-restore="{{ can_restore ? 1 : 0 }}"></div>
+              <details id="bk-cloud-events">
+                <summary>{{ t.cloud_events }}</summary>
+                <ul></ul>
+              </details>
+            </section>
+          {% endif %}
+          <div class="bk-cloud-security">
+            <i class="fa-solid fa-lock" aria-hidden="true"></i>
+            <div><strong>{{ t.cloud_encryption }}</strong> · <span id="bk-cloud-key"></span><small>{{ t.cloud_safety }}</small></div>
+          </div>
+          <details id="bk-cloud-guide">
+            <summary>{{ t.cloud_guide }}</summary>
+            <p>{{ t.cloud_cli }}</p>
+            <code>php extension/ocn_backup/system/cloud.php worker</code>
+            <p>{{ t.cloud_tick_hint }}</p>
+            <code>php extension/ocn_backup/system/cloud.php</code>
+            <p>{{ t.cloud_example }}</p>
+            <dl>
+              {% for command in ['list','upload','resume','download','revoke'] %}
+                <div>
+                  <dt>{{ t['cloud_' ~ command] }}</dt>
+                  <dd><code>{{ command }} google{% if command in ['upload','resume','download'] %} ID SHA256{% endif %}</code></dd>
+                </div>
+              {% endfor %}
+            </dl>
+            <small>{{ t.cloud_digest }}</small>
+          </details>
+        </div>
+      </details>
+    </div>
+    {% if can_history %}
+    <div role="tabpanel" id="bk-page-history" aria-labelledby="bk-tab-history" tabindex="0" hidden>
+        <details id="bk-history-panel">
+          <summary>
+            <b><i class="fa-solid fa-code-branch"></i> {{ t.history_title }}</b>
+            <span id="bk-history-count">SHA-256</span>
+            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+          </summary>
+          <div class="bk-history-body">
+            <div class="bk-flex">
+              <div class="bk-history-help">
+                <strong>{{ t.history_manual }}</strong>
+                <small>{{ t.history_safety }}</small>
+              </div>
+              <div class="bk-history-actions">
+                <label id="bk-git-option" hidden><input type="checkbox" class="form-check-input" id="bk-git"> {{ t.history_git }}</label>
+                <button class="btn btn-light" id="bk-history-refresh" type="button"><i class="fa-solid fa-rotate"></i>{{ t.refresh }}</button>
+                <button class="btn btn-primary" id="bk-capture" type="button" disabled><i class="fa-solid fa-plus"></i>{{ t.history_capture }}</button>
+              </div>
+            </div>
+            <div id="bk-history-message" role="status"></div>
+            <div id="bk-comparison" hidden>
+              <div class="bk-history-pair">
+                <label>{{ t.history_base }}<select id="bk-base" class="form-select"></select></label>
+                <label>{{ t.history_revision }}<select id="bk-revision" class="form-select"></select></label>
+              </div>
+              <dl id="bk-history-metrics"></dl>
+              <div id="bk-history-files" hidden>
+                <div class="bk-history-tools">
+                  <input type="search" id="bk-change-search" class="form-control" placeholder="{{ t.history_search }}" aria-label="{{ t.history_search }}">
+                  <select class="form-select" id="bk-change-kind" aria-label="{{ t.history_filter }}">
+                    {% for kind in ['all','added','modified','deleted'] %}
+                      <option value="{{ kind }}">{{ t['history_' ~ kind] }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="bk-history-columns">
+                  <div id="bk-changes"></div>
+                  <div class="bk-history-inspector">
+                    <span id="bk-diff-hint">{{ t.history_choose }}</span>
+                    <div id="bk-change" hidden>
+                      <b id="bk-file-path"></b>
+                      <dl>
+                        <div><dt>{{ t.history_before }} · SHA-256</dt><dd><code id="bk-before"></code></dd></div>
+                        <div><dt>{{ t.history_after }} · SHA-256</dt><dd><code id="bk-after"></code></dd></div>
+                      </dl>
+                      <pre id="bk-diff" tabindex="0" dir="ltr" aria-label="{{ t.history_diff }}"></pre>
+                      <small id="bk-truncated" hidden>{{ t.history_truncated }}</small>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+    </div>
+    {% endif %}
+    <div role="tabpanel" id="bk-page-log" aria-labelledby="bk-tab-log" tabindex="0" hidden>
+      <section class="bk-history">
+        <h2>{{ t.log }}</h2>
+        <div id="bk-log"></div>
+      </section>
+    </div>
+    <div role="tabpanel" id="bk-page-wizard" aria-labelledby="bk-tab-wizard" tabindex="0" hidden>
+      <details id="bk-wizard">
+        <summary><i class="fa-solid fa-list-check"></i>{{ t.w_title }} <span id="bk-w-status" role="status">{{ t.w_intro }}</span><i class="fa-solid fa-chevron-down"></i></summary>
+        <div class="bk-w-body">
+          <div class="bk-w-nav">
+            {% for key in ['server','rights','cron'] %}
+              <button type="button" data-step="{{ loop.index0 }}" aria-pressed="{{ loop.first ? 'true' : 'false' }}"><b>{{ loop.index }}</b>{{ t['w_' ~ key] }}</button>
+            {% endfor %}
+          </div>
+          <div id="bk-w-list"></div>
+          <div id="bk-w-host" hidden>
+            <strong>{{ t.w_limits }}</strong>
+            <div><span>{{ t.w_memory }} <b id="bk-w-memory"></b></span><span>{{ t.w_time }} <b id="bk-w-time"></b></span></div>
+            <small>{{ t.w_advice }}</small>
+          </div>
+          <p id="bk-w-manual">{{ t.w_manual }}</p>
+          <p id="bk-w-help"></p>
+          <div class="bk-w-actions">
+            <button type="button" class="btn btn-outline-secondary" id="bk-w-refresh"><i class="fa-solid fa-rotate"></i>{{ t.w_refresh }}</button>
+            <button type="button" class="btn btn-light" id="bk-w-prev" hidden>{{ t.w_prev }}</button>
+            <button type="button" class="btn btn-primary" id="bk-w-next">{{ t.w_next }}</button>
+            <button type="button" class="btn btn-outline-primary" id="bk-w-profiles" hidden>{{ t.w_profiles }}</button>
+            <button type="button" class="btn btn-primary" id="bk-w-schedule" hidden>{{ t.w_schedule }}</button>
+          </div>
+        </div>
+      </details>
+    </div>
+    <div role="tabpanel" id="bk-page-version" aria-labelledby="bk-tab-version" tabindex="0" hidden>
+      <section data-modify="{{ version_modify ? 1 : 0 }}">
+        <h2>{{ t.version_title }}</h2>
+        {{ version_panel|raw }}
+        {% if not version_source %}
+          <small>{{ t.version_manual }}</small>
+        {% elseif not version_modify %}
+          <small>{{ t.version_readonly }}</small>
+        {% endif %}
+      </section>
+    </div>
+    <template id="bk-actions">
+      {% if can_download %}<button type="button" class="btn btn-outline-primary btn-sm" data-action="download"><i class="fa-solid fa-download"></i> SQL</button>{% endif %}
+      {% if can_restore and restore_enabled %}<button type="button" class="btn btn-outline-secondary btn-sm" data-action="restore">{{ t.restore }}</button>{% endif %}
+      {% if can_delete %}<button type="button" class="btn btn-outline-danger btn-sm" data-action="delete" aria-label="{{ t.delete }}" title="{{ t.delete }}"><i class="fa-solid fa-trash-can"></i></button>{% endif %}
+    </template>
+  </div>
+  <script src="../extension/ocn_backup/admin/view/javascript/backup.js?v={{ version|url_encode }}&amp;ui=13"></script>
+</div>
+{{ footer }}

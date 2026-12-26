@@ -1,0 +1,29 @@
+services:
+  db:
+    image: ${LOADSQL_DB:?}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${TEST_PASSWORD}
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: opencart
+    healthcheck:
+      test: ["CMD-SHELL", "if command -v healthcheck.sh >/dev/null; then healthcheck.sh --connect --innodb_initialized; else MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot opencart -e 'SELECT 1' >/dev/null; fi"]
+  shop:
+    volumes:
+      - ../:/app:ro
+    environment:
+      LOADSQL_FIXTURE: disposable
+    command:
+      - sh
+      - -ec
+      - |
+        cd /var/www/html
+        tar -xf /core.tar --strip-components=1 upload
+        cp config-dist.php config.php
+        cp admin/config-dist.php admin/config.php
+        php install/cli_install.php install \
+          --username admin --password "$$TEST_PASSWORD" --email test@example.test \
+          --http_server http://shop/ --db_driver mysqli --db_hostname db \
+          --db_username root --db_password "$$TEST_PASSWORD" --db_database opencart \
+          --db_port 3306 --db_prefix oc_ >/tmp/install.log
+        grep -q SUCCESS /tmp/install.log
+        exec php -d memory_limit=128M /app/tests/loadsql.php

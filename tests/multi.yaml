@@ -1,0 +1,5 @@
+services:
+  shop:
+    environment:
+      OCN_BACKUP_DIR: /srv/multi-vault
+      OCN_MULTI_FIXTURE: isolated

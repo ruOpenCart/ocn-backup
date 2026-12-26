@@ -1,0 +1,12 @@
+services:
+  shop:
+    volumes:
+      - ./screens/updater4.zip:/opt/updater4.zip:ro
+      - ./center4.php:/opt/center4.php:ro
+    command:
+      - sh
+      - -ec
+      - tr -d '\r' </shop.sh | sed '/^install -d/i php /opt/center4.php setup' >/tmp/setup && exec bash /tmp/setup
+  browser:
+    volumes:
+      - ./screens/center4-${ACCEPT_CASE}.zip:/package.zip:ro

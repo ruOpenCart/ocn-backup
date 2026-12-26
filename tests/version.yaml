@@ -1,0 +1,13 @@
+services:
+  shop:
+    environment:
+      OCN_VERSION_TEST: isolated
+    volumes:
+      - ../ocn_backup.ocmod.zip:/stable.zip:ro
+      - ./version.php:/tests/version.php:ro
+      - ./versionmock.php:/tests/versionmock.php:ro
+      - ./version.ini:/usr/local/etc/php/conf.d/zz-version.ini:ro
+      - ./screens/${VERSION_RUN}.zip:/package.zip:ro
+  browser:
+    volumes:
+      - ./screens/${VERSION_RUN}.zip:/package.zip:ro

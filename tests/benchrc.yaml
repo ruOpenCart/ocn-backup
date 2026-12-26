@@ -1,0 +1,7 @@
+services:
+  shop:
+    environment:
+      OCN_BACKUP_DIR: /srv/large-vault
+      OCN_LARGE_TEST: isolated
+    volumes:
+      - ./screens/${BENCHRC_SOURCE}:/opt/backup:ro

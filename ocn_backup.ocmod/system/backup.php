@@ -1,0 +1,61 @@
+<?php
+declare(strict_types=1);
+
+use Opencart\System\Library\Extension\OcnBackup\Kit\Package;
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit;
+}
+
+require __DIR__ . '/library/kit/package.php';
+$version = Package::current()->version();
+if (($argv[1] ?? '') === 'version') {
+    echo $version, PHP_EOL;
+    exit;
+}
+
+ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+umask(0077);
+set_error_handler(static function (): never {
+    throw new RuntimeException('I/O failure');
+});
+
+try {
+    require __DIR__ . '/library/runtime.php';
+    $action = $argv[1] ?? '';
+    if ($action === 'restore') {
+        require_once __DIR__ . '/library/notice.php';
+        fwrite(STDERR, \OcnBackup\Notice::text(getenv('OCN_LANG') ?: 'ru') . PHP_EOL);
+    }
+    $schema = $argv[2] ?? '';
+    $prefix = $action === 'restore' ? 'oc_' : ($argv[3] ?? '');
+    if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $schema)) {
+        throw new InvalidArgumentException();
+    }
+    $engine = \OcnBackup\Runtime::open((string)getenv('OCN_WEBROOT'), (string)getenv('OCN_DB_HOST'),
+        (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'), $schema, $prefix);
+    $options = json_decode(getenv('OCN_OPTIONS') ?: '{}', true, 32, JSON_THROW_ON_ERROR);
+    $result = match ($action) {
+        'preview' => $engine->preview($argv[4] ?? 'database', array_slice($argv, 5), $options),
+        'start', 'create' => $engine->start($argv[4] ?? 'database', array_slice($argv, 5), $options),
+        'step' => $engine->step($argv[4], (int)$argv[5]),
+        'status' => $engine->status(),
+        'verify-update' => $engine->verifyUpdate($argv[4], $argv[5]),
+        'restore' => $engine->restore($argv[3], $argv[4]),
+        default => throw new InvalidArgumentException()
+    };
+    if ($action === 'create') {
+        while (!in_array($result['state'], ['done', 'failed'], true)) {
+            $result = $engine->step($result['id'], $result['cursor']);
+        }
+    }
+    echo json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
+    if (($result['state'] ?? '') === 'failed') {
+        exit(1);
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Backup failed: ' . get_class($e) . ' #' . $e->getCode() . ' line ' . $e->getLine() . PHP_EOL);
+    exit(1);
+}

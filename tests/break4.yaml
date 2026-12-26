@@ -1,0 +1,5 @@
+services:
+  shop:
+    environment:
+      OCN_BACKUP_DIR: /srv/break4-vault
+      OCN_BREAK4: isolated
