@@ -23,14 +23,12 @@ $state = [
 ];
 $zip = new ZipArchive();
 if ($argv[1] === 'setup') {
-    expectVersion(!is_file('/tmp/release-requests') && empty($meta['ocn']['release']['repository']), 'Unexpected source');
-    expectVersion($meta['version'] === '1.1.0-rc.1' && $state['cron']['status'],'Initial state');
+    expectVersion(!is_file('/tmp/release-requests') && $meta['ocn']['release']['repository'] === 'ruOpenCart/ocn-backup', 'Unexpected source');
+    expectVersion($meta['version'] === '1.1.0' && $state['cron']['status'],'Initial state');
     $points = glob("$vault/*/manifest.json");
     expectVersion(count($points) === 1, 'Expected full copy');
     file_put_contents('/tmp/before-version.json',json_encode([$state,$points[0],hash_file('sha256',$points[0])],JSON_THROW_ON_ERROR));
-    $meta['ocn']['release']['repository'] = 'fixture/backup';
-    file_put_contents($manifest,json_encode($meta,JSON_THROW_ON_ERROR));
-    expectVersion(copy('/stable.zip',$archive),'Stable ZIP');
+    expectVersion(copy('/candidate.zip',$archive),'Candidate ZIP');
     // The Backup-specific installer must not accept arbitrary system paths,
     // or remove CLI entry points when replacing the whole package directory.
     if (!defined('VERSION')) define('VERSION', '4.1.0.4');
@@ -44,7 +42,7 @@ if ($argv[1] === 'setup') {
         expectVersion($case === 'extra' ? $zip->addFromString('system/extra.php','test') : $zip->deleteName('system/guard.php'),'Fixture edit');
         expectVersion($zip->close(),'Fixture save');
         try {
-            $stage->invoke($installer->newInstanceWithoutConstructor(),$bad,"/tmp/stage-$case",'ocn_backup','1.1.0','extension/ocn_backup/module/backup');
+            $stage->invoke($installer->newInstanceWithoutConstructor(),$bad,"/tmp/stage-$case",'ocn_backup','1.2.0-alpha.1','extension/ocn_backup/module/backup');
             throw new LogicException('Incomplete or unsupported release accepted');
         } catch (RuntimeException $e) {
             if ($e->getMessage() !== $expected) throw $e;
@@ -54,7 +52,7 @@ if ($argv[1] === 'setup') {
     echo "PASS local test release prepared\n";
     exit;
 }
-expectVersion($argv[1] === 'audit' && $meta['version'] === '1.1.0','Unexpected release');
+expectVersion($argv[1] === 'audit' && $meta['version'] === '1.2.0-alpha.1','Unexpected release');
 [$before,$point,$hash]=$read('/tmp/before-version.json');
 expectVersion($before === $state && $hash === hash_file('sha256',$point),'Settings, cron, permissions or snapshot changed');
 expectVersion(substr_count(file_get_contents('/tmp/release-requests'),'D') === 1,'Unexpected number of release downloads');
@@ -65,7 +63,7 @@ for ($i=0; $i<$zip->numFiles; $i++) {
     expectVersion($zip->getFromIndex($i) === file_get_contents(DIR_EXTENSION.'ocn_backup/'.$name),'Unexpected installed file '.$name);
 }
 $target = getenv('OCN_RESTORE_DIR');
-expectVersion($read("$target/web/extension/ocn_backup/install.json")['version'] === '1.1.0-rc.1','Original release not restored');
+expectVersion($read("$target/web/extension/ocn_backup/install.json")['version'] === '1.1.0','Original release not restored');
 $meta=$read($point);
 require_once DIR_EXTENSION.'ocn_backup/system/library/files.php';
 $files=0;

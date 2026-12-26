@@ -52,13 +52,13 @@ async function login(browser,username) {
   return {page,root,panel,open,post,shot,api:(action,fields)=>post(action,fields,200,'.api')};
 }
 
-async function info(browser,stable=false) {
+async function info(browser,candidate=false) {
   const {page,panel,open,post,shot}=await login(browser,'admin');
   for (const lang of ['ru-ru','en-gb']) {
     phase='info '+lang;
     await open(lang);
     const text=await panel.innerText();
-    for (const value of ['OCN Backup','OCN Kit',stable?'1.1.0':'1.1.0-rc.1','4.1.0.4','PHP','8.1']) assert.ok(text.includes(value),value);
+    for (const value of ['OCN Backup','OCN Kit',candidate?'1.2.0-alpha.1':'1.1.0','4.1.0.4','PHP','8.1']) assert.ok(text.includes(value),value);
     const help=panel.locator('[data-component="kit"] [data-bs-toggle="tooltip"]');
     await help.hover();
     const tooltip=page.locator('.tooltip-inner');
@@ -67,10 +67,8 @@ async function info(browser,stable=false) {
     await shot(lang+'-tooltip');
     await page.mouse.move(1,1);
     await tooltip.waitFor({state:'hidden',timeout:4000});
-    if (!stable) assert.match(text,lang==='ru-ru'?/не указан источник выпусков/:/no release source/);
-    assert.equal(await panel.locator('[data-ocn-version-check]').count(),stable?1:0);
+    assert.equal(await panel.locator('[data-ocn-version-check]').count(),1);
     if (process.env.ACCEPT_CASE==='ai') assert.ok(await panel.locator('[data-ocn-theme-version]').isVisible());
-    if(stable) assert.doesNotMatch(text,/1\.1\.0-rc/);
     await shot(lang);
     if (lang==='ru-ru') {
       await panel.screenshot({path:'screens/version-'+process.env.ACCEPT_RUN+'-panel.png',animations:'disabled'});
@@ -97,7 +95,7 @@ async function info(browser,stable=false) {
 }
 
 async function apply(browser) {
-  const fields={version:'1.1.0',tested:'1',ocn_risk_ack:'1'};
+  const fields={version:'1.2.0-alpha.1',tested:'1',ocn_risk_ack:'1'};
   const observer=await login(browser,'observer');
   phase='read only';
   await observer.open();
@@ -107,15 +105,15 @@ async function apply(browser) {
   phase='catalog';
   await open();
   const check=panel.locator('[data-ocn-version-check]');
-  const install=panel.locator('button[data-version="1.1.0"]');
+  const install=panel.locator('button[data-version="1.2.0-alpha.1"]');
   async function catalog() {
     const reply=page.waitForResponse(r=>r.url().includes('backup.release') && r.request().method()==='POST');
     await check.click();
     const data=await (await reply).json();
     if (data.error) console.error('Catalog error',data.error);
-    assert.match(data.summary,/Новая версия 1\.1\.0/);
-    assert.equal(data.current,'1.1.0-rc.1');
-    assert.ok(data.releases.find(item=>item.version==='1.1.0')?.can_update,data.releases[0]?.reason);
+    assert.match(data.summary,/Новая версия 1\.2\.0-alpha\.1/);
+    assert.equal(data.current,'1.1.0');
+    assert.ok(data.releases.find(item=>item.version==='1.2.0-alpha.1')?.can_update,data.releases[0]?.reason);
     await install.waitFor({state:'visible',timeout:4000});
   }
   await catalog();
@@ -140,7 +138,7 @@ async function apply(browser) {
   let prompt='';
   page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.dismiss();});
   await install.click();
-  assert.match(prompt,/1\.1\.0/);
+  assert.match(prompt,/1\.2\.0-alpha\.1/);
   assert.match(prompt,/независимую резервную копию/);
   assert.match(prompt,/тестовом магазине/);
   phase='apply';
@@ -149,8 +147,8 @@ async function apply(browser) {
   await install.click();
   const result=await (await response).json();
   if (result.error) console.error('Apply error',result.error);
-  assert.equal(result.version,'1.1.0');
-  await root.locator('.bk-head').filter({hasText:'1.1.0'}).waitFor({timeout:15000});
+  assert.equal(result.version,'1.2.0-alpha.1');
+  await root.locator('.bk-head').filter({hasText:'1.2.0-alpha.1'}).waitFor({timeout:15000});
   await page.click('#bk-tab-version');
   await shot('installed');
   phase='restore';
@@ -161,14 +159,14 @@ async function apply(browser) {
   assert.equal(trial.restored,old.id);
   assert.equal(trial.files,old.files);
   await page.close();
-  console.log('PASS cancelled install, confirmed local RC to stable ZIP 1.1.0, old copies preserved and restored');
+  console.log('PASS cancelled install, confirmed local 1.1.0 to preview ZIP 1.2.0-alpha.1, old copies preserved and restored');
 }
 
 (async()=>{
   const executablePath='/ms-playwright/'+fs.readdirSync('/ms-playwright').find(s=>s.startsWith('chromium-'))+'/chrome-linux64/chrome';
   const browser=await chromium.launch({executablePath});
   try {
-    if (['info','stable'].includes(process.argv[2])) await info(browser,process.argv[2]==='stable'); else await apply(browser);
+    if (['info','candidate'].includes(process.argv[2])) await info(browser,process.argv[2]==='candidate'); else await apply(browser);
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(error=>{

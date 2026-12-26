@@ -17,9 +17,9 @@ function Invoke-VersionCompose {
 }
 Push-Location $PSScriptRoot
 try {
-    if ((Get-FileHash screens/previous110rc1.zip).Hash -ne '4f26e47e55cfaeb6bca9d32597a523c3ed592837f50abd2bfaffa3290075a773') {throw 'Wrong RC package'}
-    Write-Output "Stable $((Get-FileHash ../ocn_backup.ocmod.zip).Hash)"
-    Copy-Item -LiteralPath screens/previous110rc1.zip -Destination "screens/$p.zip"
+    if ((Get-FileHash ../ocn_backup.ocmod.zip).Hash -ne '3972d063cea784acdd463702ee5b8ace45c92fa9bb90b4cf71c74cfd19bdf859') {throw 'Expected original 1.1.0 package'}
+    Write-Output "Candidate $((Get-FileHash screens/ocn_backup.ocmod.zip).Hash)"
+    Copy-Item -LiteralPath ../ocn_backup.ocmod.zip -Destination "screens/$p.zip"
     Write-Output "$env:ACCEPT_RUN $((Get-FileHash "screens/$p.zip").Hash)"
     Invoke-VersionCompose up -d --pull never --wait shop
     $browser=@('run','--rm','--no-deps','browser','node')
@@ -32,7 +32,7 @@ try {
     Invoke-VersionCompose @phpCommand /tests/version.php setup
     Invoke-VersionCompose @browser version.cjs apply
     Invoke-VersionCompose @phpCommand /tests/version.php audit
-    Invoke-VersionCompose @browser version.cjs stable
+    Invoke-VersionCompose @browser version.cjs candidate
 } finally {
     docker @dc down -v
     Remove-Item -LiteralPath "screens/$p.zip" -ErrorAction SilentlyContinue
