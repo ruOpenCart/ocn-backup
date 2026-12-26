@@ -8,6 +8,7 @@ use RuntimeException;
 use Throwable;
 
 require_once __DIR__ . '/snapshot.php';
+require_once __DIR__ . '/catalog.php';
 require_once __DIR__ . '/control_file.php';
 require_once __DIR__ . '/files.php';
 require_once __DIR__ . '/retention.php';
@@ -55,7 +56,7 @@ final class Engine {
     public function whileIdle(callable $update): void {
         require_once __DIR__ . '/cloud.php';
         $this->locked(function () use ($update) {
-            $names = ['.schedule', '.update-point.json', '.console', '.rescue'];
+            $names = ['.vault', '.schedule', '.update-point.json', '.console', '.rescue'];
             foreach (['mock', 'live'] as $mode) {
                 foreach (Cloud::PROVIDERS as $provider) {
                     $names[] = ".cloud-$mode-$provider";
@@ -431,6 +432,7 @@ final class Engine {
             if (isset($job['automatic'])) {
                 $this->registerAutomatic($job);
             }
+            $this->recordUsage();
             $job['bytes'] = $this->size($meta);
             $job['state'] = 'done';
             $job['tables'] = $meta['tables'];
@@ -460,6 +462,7 @@ final class Engine {
                     && empty($meta['files']['parent']) && $this->compatible($meta));
                 if ($import) {
                     $this->requireTrue(rename($stage, $target));
+                    $this->recordUsage();
                 } else {
                     $this->requireTrue(disk_free_space($this->vault) > $this->size($meta) + self::RESERVE);
                     CloudArchive::pack($target, $path, $key);
@@ -470,6 +473,79 @@ final class Engine {
                 }
             }
         });
+    }
+
+    // Return names only. The isolated destination must independently verify
+    // the manifest, dependencies and file content before any extraction.
+    public function transferItems(string $id, string $digest, string $kind, string $search): array {
+        $this->validateId($id);
+        $this->requireTrue(in_array($kind, ['tables','files'], true) && strlen($search) <= 256);
+        return $this->locked(function () use ($id, $digest, $kind, $search) {
+            $meta = $this->metadata($id);
+            $this->requireTrue($meta['prefix'] === $this->prefix && hash_equals($meta['sha256'], $digest));
+            $items = [];
+            if ($kind === 'tables') {
+                $source = ($meta['structure'] && $meta['data']) ? $meta['tables'] : [];
+            } else {
+                $source = !empty($meta['files']) ? Files::entries("$this->vault/$id", $meta['files']) : [];
+            }
+            foreach ($source as $name=>$entry) {
+                if ($kind === 'tables' && (!str_starts_with($name,$this->prefix)
+                    || in_array($name,$meta['skipRows'] ?? [],true))) continue;
+                if ($search !== '' && stripos($name,$search) === false) continue;
+                if (count($items) >= 100) return ['items'=>$items, 'more'=>true];
+                $items[] = ['name'=>$name,'size'=>$entry[$kind==='tables'?'rows':'bytes']];
+            }
+            return ['items'=>$items,'more'=>false];
+        });
+    }
+
+    public function compare(string $first, string $second, string $a, string $b): array {
+        $this->validateId($first);
+        $this->validateId($second);
+        $this->requireTrue($first !== $second);
+        return $this->locked(function () use ($first, $second, $a, $b) {
+            $items = $full = [];
+            foreach ([$first=>$a, $second=>$b] as $id=>$digest) {
+                $meta = $this->metadata($id);
+                $this->requireTrue(hash_equals($meta['sha256'], $digest)
+                    && Snapshot::compatible($meta['package'], $this->version));
+                $items[] = SnapshotCatalog::inspect("$this->vault/$id", $meta, $this->prefix);
+                $full[] = in_array($meta['profile'] ?? '', ['database','full','update'], true);
+            }
+            return SnapshotCatalog::compare($items[0], $items[1], $full[0], $full[1]);
+        });
+    }
+
+    private function usage(array $copies): array {
+        $bytes = array_sum(array_column($copies, 'bytes'));
+        foreach ($copies as $copy) {
+            $bytes += filesize($this->vault . '/' . $copy['id'] . '/manifest.json');
+        }
+        $free = disk_free_space($this->vault);
+        $total = disk_total_space($this->vault);
+        $this->requireTrue($free !== false && $total !== false && $total > 0);
+        return SnapshotCatalog::report($this->load('.usage.json') ?? [], time(), $bytes, (int)$free, (int)$total);
+    }
+
+    // Storage statistics must never change the outcome of a backup or rotation.
+    private function recordUsage(): void {
+        try {
+            $this->save('.usage.json', $this->usage($this->status()['copies'])['samples']);
+        } catch (Throwable) {
+            // Diagnostic only. The UI can still read verified points.
+        }
+    }
+
+    public function overview(): array {
+        $state = $this->status();
+        try {
+            $state['usage'] = $this->usage($state['copies']);
+            unset($state['usage']['samples']);
+        } catch (Throwable) {
+            $state['usage'] = null;
+        }
+        return $state;
     }
 
     public function status(): array {
@@ -536,6 +612,7 @@ final class Engine {
                 }
             }
             $this->removePoint($id, $index);
+            $this->recordUsage();
             return ['deleted' => $id];
         });
     }

@@ -219,6 +219,7 @@ trait Retention {
                 $this->removePoint($id, $index);
                 $this->log($id, 'delete');
             }
+            if ($removed) $this->recordUsage();
             return compact('removed', 'kept');
         });
     }

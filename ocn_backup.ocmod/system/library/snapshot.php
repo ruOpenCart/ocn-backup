@@ -16,6 +16,9 @@ final class Snapshot {
     public function __construct(private mysqli $db, private string $vault, private string $version) {}
 
     public static function compatible(string $source, string $reader): bool {
+        if ($reader === '1.2.0-alpha.1') {
+            return $source === $reader || self::compatible($source, '1.1.0');
+        }
         return $source === $reader || in_array($source, match ($reader) {
             '1.0.0-beta.1' => ['1.0.0-alpha.8'],
             '1.0.0-beta.2' => ['1.0.0-alpha.8', '1.0.0-beta.1'],
