@@ -49,7 +49,7 @@ services:
     working_dir: /tests
     volumes:
       - ./:/tests
-      - ../ocn_backup.ocmod.zip:/package.zip:ro
+      - ${OCN_TEST_PACKAGE:-../ocn_backup.ocmod.zip}:/package.zip:ro
       - ${PW_MODULES:?Set the local node_modules path}:/pw:ro
 networks:
   default:

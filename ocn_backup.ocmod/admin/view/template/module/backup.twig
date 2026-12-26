@@ -128,8 +128,46 @@
       </div>
     </div>
     <div role="tabpanel" id="bk-page-copies" aria-labelledby="bk-tab-copies" tabindex="0" hidden>
+      <div class="bk-catalog">
+        <section class="bk-calendar" aria-label="{{ t.calendar_title }}">
+          <h2><i class="fa-regular fa-calendar" aria-hidden="true"></i>{{ t.calendar_title }}</h2>
+          <div class="bk-flex">
+            <button type="button" id="bk-prev-month" class="btn btn-sm btn-outline-secondary" aria-label="{{ t.calendar_prev }}"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
+            <b id="bk-month" aria-live="polite"></b>
+            <button type="button" id="bk-next-month" class="btn btn-sm btn-outline-secondary" aria-label="{{ t.calendar_next }}"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
+          </div>
+          <div id="bk-days"></div>
+          <small>{{ t.calendar_hint }}</small>
+        </section>
+        <div class="bk-catalog-right">
+          <section class="bk-usage">
+            <h2><i class="fa-solid fa-hard-drive" aria-hidden="true"></i>{{ t.space_title }}</h2>
+            <div class="bk-disk" aria-hidden="true"><span id="bk-used-meter"></span></div>
+            <dl id="bk-usage"></dl>
+            <small>{{ t.space_detail }}</small>
+            <small id="bk-forecast"></small>
+          </section>
+          {% if can_download %}
+          <section>
+            <details id="bk-comparison">
+              <summary><i class="fa-solid fa-code-compare" aria-hidden="true"></i>{{ t.cmp_title }}</summary>
+              <small>{{ t.cmp_hint }}</small>
+              <div class="bk-compare-controls">
+                <label>{{ t.cmp_before }}<select class="form-select" id="bk-cmp-a"></select></label>
+                <label>{{ t.cmp_after }}<select class="form-select" id="bk-cmp-b"></select></label>
+                <button type="button" class="btn btn-primary" disabled id="bk-compare">{{ t.cmp_run }}</button>
+              </div>
+              <div id="bk-cmp-output" aria-live="polite"></div>
+            </details>
+          </section>
+          {% endif %}
+        </div>
+      </div>
       <section class="bk-history">
-        <h2>{{ t.copies }}</h2>
+        <div class="bk-flex">
+          <h2>{{ t.copies }} <span id="bk-filter-title"></span></h2>
+          <button class="btn btn-sm btn-outline-primary" type="button" id="bk-clear-date" hidden>{{ t.calendar_all }}</button>
+        </div>
         <div id="bk-copies"></div>
         {% if can_restore and not restore_enabled %}<small>{{ t.disabled_restore }}</small>{% endif %}
       </section>
@@ -297,6 +335,7 @@
               </div>
               <small id="bk-cloud-setup-off" hidden>{{ t.cloud_setup_off }}</small>
               <div id="bk-cloud-result" role="status"></div>
+              <div id="bk-cloud-probe" role="status" hidden></div>
               <div id="bk-cloud-job" class="bk-cloud-toolbar" hidden>
                 <strong role="status"></strong>
                 {% if can_download %}<button type="button" class="btn btn-outline-primary btn-sm" id="bk-cloud-resume" hidden>{{ t.cloud_resume }}</button>{% endif %}
@@ -468,7 +507,48 @@
         {% endif %}
       </section>
     </div>
+    {% if can_download and can_restore %}
+    <dialog id="bk-transfer" aria-labelledby="bk-transfer-title">
+      <div class="bk-flex">
+        <strong id="bk-transfer-title">{{ t.transfer_title }}</strong>
+        <button type="button" class="btn-close" id="bk-xfer-close" aria-label="{{ t.transfer_close }}"></button>
+      </div>
+      <small>{{ t.transfer_notice }}</small>
+      <code id="bk-xfer-id"></code>
+      <label for="bk-xfer-mode">{{ t.transfer_scope }}</label>
+      <select class="form-select" id="bk-xfer-mode">
+        <option value="select">{{ t.transfer_select }}</option>
+        <option value="move">{{ t.transfer_move }}</option>
+        <option value="clone">{{ t.transfer_clone }}</option>
+      </select>
+      <div id="bk-xfer-address" hidden>
+        <label for="bk-xfer-url">{{ t.transfer_dest }}</label>
+        <input id="bk-xfer-url" type="url" class="form-control" maxlength="512" autocomplete="off">
+        <small id="bk-xfer-help"></small>
+      </div>
+      <div id="bk-xfer-choose">
+        <label for="bk-xfer-kind">{{ t.transfer_content }}</label>
+        <div class="bk-xfer-search">
+          <select id="bk-xfer-kind" class="form-select">
+            <option value="tables">{{ t.tables }}</option>
+            <option value="files">{{ t.files }}</option>
+          </select>
+          <input id="bk-xfer-search" type="search" class="form-control" maxlength="128" placeholder="{{ t.transfer_search }}" aria-label="{{ t.transfer_search }}">
+          <button type="button" class="btn btn-outline-primary" id="bk-xfer-find">{{ t.transfer_find }}</button>
+        </div>
+        <div id="bk-xfer-list"></div>
+        <small id="bk-xfer-more" hidden>{{ t.transfer_more }}</small>
+        <b id="bk-xfer-count"></b>
+      </div>
+      <h3>{{ t.transfer_review }}</h3>
+      <small>{{ t.transfer_check }}</small>
+      <code>php system/backup.php transfer plan &lt; ocn-transfer.json</code>
+      <div role="status" class="text-danger" id="bk-xfer-error"></div>
+      <button type="button" id="bk-xfer-save" class="btn btn-primary" disabled>{{ t.transfer_download }}</button>
+    </dialog>
+    {% endif %}
     <template id="bk-actions">
+      {% if can_download and can_restore %}<button type="button" class="btn btn-outline-primary btn-sm" data-action="transfer"><i class="fa-solid fa-list-check"></i>{{ t.transfer_start }}</button>{% endif %}
       {% if can_download %}<button type="button" class="btn btn-outline-primary btn-sm" data-action="download"><i class="fa-solid fa-download"></i> SQL</button>{% endif %}
       {% if can_restore and restore_enabled %}<button type="button" class="btn btn-outline-secondary btn-sm" data-action="restore">{{ t.restore }}</button>{% endif %}
       {% if can_delete %}<button type="button" class="btn btn-outline-danger btn-sm" data-action="delete" aria-label="{{ t.delete }}" title="{{ t.delete }}"><i class="fa-solid fa-trash-can"></i></button>{% endif %}

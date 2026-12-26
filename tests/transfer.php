@@ -68,7 +68,7 @@ function snapshot(string $parent = ''): array {
 $seed = snapshot();
 putenv('OCN_CLONE_SEED_ID='.$seed['id']);
 putenv('OCN_CLONE_SEED_SHA256='.$seed['sha256']);
-echo "PASS clean OpenCart 4.1.0.4 seed, ".$db->server_info." PHP ".PHP_VERSION."\n";
+echo "PASS source OpenCart 4.1.0.4 seed, ".$db->server_info." PHP ".PHP_VERSION."\n";
 $db->query("SET SESSION sql_mode=''");
 $db->query("INSERT INTO oc_customer SET customer_id=105,firstname='PRIVATE-CANARY',email='buyer@example.invalid',status=1");
 $db->query("INSERT INTO oc_address SET address_id=106,customer_id=105,address_1='PRIVATE-CANARY'");
@@ -90,6 +90,13 @@ verify($result['catalog'] && $result['admin_form'] && $result['orders'] === 1
 runCli('plan',$move,false);
 echo "PASS migration, HTTPS, subdirectory, admin and catalog, documents, images, settings, occupied DB\n";
 $clone = ['mode'=>'clone','url'=>'http://127.0.0.1/'] + $first;
+if (getenv('TRANSFER_VARIANT') && getenv('TRANSFER_VARIANT') !== 'stock') {
+    target('unsupported');
+    runCli('plan',$clone,false);
+    verify(!$db->query('SHOW TABLES FROM unsupported')->num_rows,'No clone writes');
+    echo "PASS non-stock clone denied before writes\n";
+    exit;
+}
 target('interrupted');
 putenv('OCN_TRANSFER_HOST=127.0.0.1');
 runCli('plan',$clone,false);

@@ -87,7 +87,7 @@ async function run(browser) {
   const read = await login(observer,'observer');
   await observer.goto(read(route));
   const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
-  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff']) {
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','transfer_items']) {
     const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
     assert.equal(res.status(),403);
   }
@@ -357,6 +357,32 @@ async function run(browser) {
   await openTab('copies');
   await page.waitForSelector('#bk-copies details');
   await shot('copies');
+  phase='transfer';
+  const transfer = page.locator('[data-action=transfer]').first();
+  if (!await transfer.isVisible()) await page.locator('#bk-copies details summary').first().click();
+  await transfer.click();
+  const saveRequest = async () => {
+    const [download] = await Promise.all([page.waitForEvent('download'),page.click('#bk-xfer-save')]);
+    const chunks = [];
+    for await (const bytes of await download.createReadStream()) chunks.push(bytes);
+    return JSON.parse(Buffer.concat(chunks).toString());
+  };
+  await page.fill('#bk-xfer-search','oc_product');
+  await page.click('#bk-xfer-find');
+  await page.locator('#bk-xfer-list label').filter({has:page.locator('span',{hasText:/^oc_product$/})}).first().locator('input').check({timeout:5000});
+  const common = {id:copy.id,sha256:copy.sha256};
+  assert.deepEqual(await saveRequest(),{...common,mode:'select',tables:['oc_product'],files:[]});
+  await page.selectOption('#bk-xfer-mode','move');
+  await page.fill('#bk-xfer-url','https://new.example.test/shop/');
+  assert.deepEqual(await saveRequest(),{...common,mode:'move',url:'https://new.example.test/shop/'});
+  await page.selectOption('#bk-xfer-mode','clone');
+  await page.fill('#bk-xfer-url','https://new.example.test/');
+  assert.ok(await page.isDisabled('#bk-xfer-save'));
+  await page.fill('#bk-xfer-url','http://127.0.0.1/');
+  assert.deepEqual(await saveRequest(),{...common,mode:'clone',url:'http://127.0.0.1/'});
+  await page.locator('#bk-transfer').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-wizard.png'});
+  await page.click('#bk-xfer-close');
+  console.log('PASS transfer selection, migration, isolated clone and JSON whitelist');
   await openTab('create');
   assert.ok(await page.locator('#bk-gzip').isChecked());
   if (process.env.ACCEPT_RUN) {
@@ -389,6 +415,35 @@ async function run(browser) {
   await page.waitForFunction(()=>!document.querySelector('#bk-refresh').disabled);
   await openTab('copies');
   await shot('chain');
+  phase='calendar';
+  const dayButton = page.locator('#bk-days button').first();
+  const dayButtonDate=await dayButton.getAttribute('data-date');
+  await dayButton.click();
+  assert.equal(await dayButton.getAttribute('aria-pressed'),'true');
+  assert.ok(await page.locator('#bk-filter-title').innerText());
+  assert.equal(await page.locator('#bk-copies details:visible').count(),
+    (await post('status')).copies.filter(c=>c.completed.slice(0,10)===dayButtonDate).length);
+  await page.click('#bk-clear-date');
+  const oldMonth = await page.locator('#bk-month').innerText();
+  await page.click('#bk-prev-month');
+  assert.notEqual(await page.locator('#bk-month').innerText(),oldMonth);
+  await page.click('#bk-next-month');
+  assert.equal(await page.locator('#bk-month').innerText(),oldMonth);
+  assert.equal(await page.locator('#bk-copies details:visible').count(),2);
+  const usage = (await post('status')).usage;
+  assert.ok(usage.total>0 && usage.free>0 && usage.total>=usage.free);
+  assert.ok(usage.bytes>copy.bytes+selected.bytes && usage.bytes-copy.bytes-selected.bytes<1024*1024);
+  assert.equal(usage.rate,null);
+  await page.locator('#bk-comparison summary').click();
+  await page.selectOption('#bk-cmp-a',copy.id);
+  await page.selectOption('#bk-cmp-b',selected.id);
+  await page.click('#bk-compare');
+  await page.waitForSelector('#bk-cmp-output table');
+  assert.match(await page.locator('#bk-cmp-output').innerText(),/Вне выборки/);
+  assert.ok(await page.locator('#bk-cmp-output tbody tr').count()>=copy.tables-1);
+  await post('compare',{id:copy.id,base:selected.id,digest:copy.sha256,base_digest:'0'.repeat(64)},409);
+  await shot('compare');
+  console.log('PASS calendar, usage, comparison and digest rejection');
   await post('delete',{id:selected.id},403);
   await post('delete',{id:copy.id,tested:'1'},409);
   page.once('dialog',async dialog=>{
@@ -407,7 +462,12 @@ async function run(browser) {
   assert.match(await page.locator('h1').innerText(), /Backups/);
   assert.equal(await page.locator('#bk-risk').innerText(), 'Restoring or rolling back can cause data loss and downtime. Test the entire procedure on a test store first and keep an independent backup. Proceed on a live store only if you understand the consequences. You use this software at your own risk. The author accepts no liability whatsoever.');
   await shot('en-dark');
+  await openTab('copies');
+  await shot('calendar-dark');
   await page.setViewportSize({width:390,height:844});
+  await shot('calendar-mobile');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+  await openTab('log');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   await openTab('create');
   await shot('mobile');

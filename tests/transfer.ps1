@@ -1,10 +1,15 @@
-param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4')
+param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4', [ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[switch]$Preview)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:TRANSFER_PASS=[guid]::NewGuid().ToString('N').Substring(0,16)
 $env:TRANSFER_DB_IMAGE=$Image
 $project='ocntransfer'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $dc=@('compose','-p',$project,'-f','transfer.yaml')
+if ($Preview) {
+    $env:TRANSFER_CORE=if ($Variant -eq 'ai') {'stock'} else {$Variant}
+    $env:TRANSFER_VARIANT=$Variant
+    $dc+=@('-f','transfer_preview.yaml')
+} elseif ($Variant -ne 'stock') {throw 'Variant fixtures require -Preview'}
 try {
     docker @dc up --pull never --abort-on-container-exit --exit-code-from test --attach test
     if ($LASTEXITCODE) { throw "Transfer failed ($LASTEXITCODE)" }
@@ -17,6 +22,7 @@ try {
         if ($LASTEXITCODE -or $left) { throw "Check $kind cleanup for $project" }
     }
     Remove-Item Env:TRANSFER_PASS,Env:TRANSFER_DB_IMAGE
+    if ($Preview) {Remove-Item Env:TRANSFER_CORE,Env:TRANSFER_VARIANT}
     Pop-Location
     Write-Output "PASS cleanup $project"
 }

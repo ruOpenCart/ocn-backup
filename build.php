@@ -17,7 +17,10 @@ foreach ($lock['files'] as $path => $hash) {
 }
 require __DIR__ . '/prepare-update.php';
 $zip = new ZipArchive();
-$output = __DIR__ . '/ocn_backup.ocmod.zip';
+$output = __DIR__ . (($argv[1] ?? '') === '--preview' ? '/tests/screens/' : '/') . 'ocn_backup.ocmod.zip';
+if (!is_dir(dirname($output)) && !mkdir(dirname($output), 0700)) {
+    throw new RuntimeException('Cannot create preview directory');
+}
 if ($zip->open($output, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
     throw new RuntimeException('Cannot open ZIP');
 }

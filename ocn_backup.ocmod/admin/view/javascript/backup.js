@@ -374,6 +374,7 @@
         const index = cloudCopies.findIndex(copy => copy.id === point.id);
         const localCopy = el('copies').children[index]?.querySelector('details');
         if (!localCopy) return cloudMessage(t.cloud_missing_source, true);
+        filterDate('');
         selectTab(el('tab-copies'));
         localCopy.open = true;
         localCopy.querySelector('summary').focus();
@@ -420,6 +421,11 @@
     el('cloud-disconnected').hidden = data.connected;
     el('cloud-disconnected').textContent = data.reauthorize ? t.cloud_failure_revoked : data.pendingConnection ? t.cloud_wait_worker : t.cloud_disconnected;
     if (!['queued','running'].includes(task?.state) && el('cloud-result').textContent === t.cloud_accepted) cloudMessage();
+    const probe = data.probe;
+    el('cloud-probe').hidden = !probe;
+    el('cloud-probe').classList.toggle('text-danger',probe?.state==='failed');
+    el('cloud-probe').textContent = probe ? [t.cloud_probe,date(probe.at,true),t['probe_'+probe.state],probe.id,
+      probe.tables && t.tables+' '+probe.tables,probe.files && t.files+' '+probe.files].filter(Boolean).join(' · ') : '';
     el('cloud-job').hidden = !task;
     el('cloud-job').querySelector('strong').textContent = task ? cloudJobLabel(task) : '';
     el('cloud-job').classList.toggle('text-danger', task?.state === 'error');
@@ -623,6 +629,138 @@
     });
   }
 
+  let calendarMonth = '', selectedDay = '', catalogCopies = [], compareEpoch = 0;
+  const locale = t.units.startsWith('B') ? 'en-GB' : 'ru-RU';
+  const calendarUtc = (day, options) => day.toLocaleDateString(locale, {...options, timeZone:'UTC'});
+  const stamp = value => new Date(value).toISOString().slice(0,10);
+
+  function filterDate(key) {
+    selectedDay = key;
+    const rows = el('copies').children;
+    catalogCopies.forEach((copy,index) => {rows[index].hidden = !!key && stamp(copy.completed) !== key;});
+    el('clear-date').hidden = !key;
+    el('filter-title').textContent = key ? ' · ' + key : '';
+    for (const day of el('days').querySelectorAll('button[data-date]')) {
+      day.setAttribute('aria-pressed',String(day.dataset.date === key));
+    }
+  }
+
+  function calendar(offset = 0) {
+    const counts = new Map();
+    for (const copy of catalogCopies) {
+      const key = stamp(copy.completed);
+      counts.set(key,(counts.get(key) || 0) + 1);
+    }
+    if (!calendarMonth) calendarMonth = stamp(catalogCopies[0]?.completed || Date.now()).slice(0,7);
+    const start = new Date(calendarMonth + '-01T00:00:00Z');
+    start.setUTCMonth(start.getUTCMonth() + offset);
+    calendarMonth = stamp(start).slice(0,7);
+    el('month').textContent = calendarUtc(start,{month:'long',year:'numeric'});
+    const grid = el('days');
+    grid.replaceChildren();
+    for (let i=0; i<7; i++) grid.append(node('span',calendarUtc(new Date(Date.UTC(2024,0,i+1)),{weekday:'short'})));
+    for (let i=0;i<(start.getUTCDay()+6)%7;i++) grid.append(node('span'));
+    const today = stamp(Date.now());
+    const day = new Date(start);
+    while(day.getUTCMonth()===start.getUTCMonth()) {
+      const key = stamp(day);
+      const count = counts.get(key);
+      const cell = node(count ? 'button' : 'span', day.getUTCDate());
+      if (key===today) cell.setAttribute('aria-current','date');
+      if (count) {
+        cell.type = 'button';
+        cell.dataset.date = key;
+        cell.title = key + ' · ' + t.copies + ' · ' + count;
+        cell.setAttribute('aria-label',cell.title);
+        cell.append(node('sup',count));
+        cell.onclick = () => filterDate(selectedDay === key ? '' : key);
+      }
+      grid.append(cell);
+      day.setUTCDate(day.getUTCDate()+1);
+    }
+    filterDate(!offset && counts.has(selectedDay) ? selectedDay : '');
+  }
+  el('prev-month').onclick = () => calendar(-1);
+  el('next-month').onclick = () => calendar(1);
+  el('clear-date').onclick = () => filterDate('');
+
+  function usage(report) {
+    const items = el('usage'), hint = el('forecast');
+    items.replaceChildren();
+    el('used-meter').style.width = '0%';
+    if (!report) { hint.textContent = t.fail; return; }
+    const used = Math.max(0,report.total - report.free);
+    el('used-meter').style.width = Math.min(100,100*used/report.total)+'%';
+    function stat(label,value) {
+      const item = node('div');
+      item.append(node('dt',label),node('dd',value));
+      items.append(item);
+    }
+    stat(t.space_points,size(report.bytes));
+    stat(t.space_used,size(used)+' / '+size(report.total));
+    stat(t.space_free,size(report.free));
+    if (report.rate === null) {
+      hint.textContent = t.space_wait;
+    } else {
+      stat(t.space_growth,(report.rate < 0 ? '−' : report.rate ? '+' : '')+size(Math.abs(report.rate)));
+      stat(t.space_eta,report.days===null ? t.space_flat : report.days.toLocaleString(locale)+' '+t.space_days);
+      hint.textContent = t.space_hint.replace('%s',(report.span/86400).toLocaleString(locale,{maximumFractionDigits:1}));
+    }
+  }
+
+  function compareSetup() {
+    const box = el('comparison');
+    if (!box) return;
+    const from = el('cmp-a'), to = el('cmp-b'), button = el('compare'), output = el('cmp-output');
+    const makeOptions = () => catalogCopies.map(copy => new Option(
+      date(copy.completed)+' · '+t[copy.profile]+' · '+copy.id.slice(0,8), copy.id));
+    for (const select of [from,to]) {
+      const value = select.value;
+      select.replaceChildren(...makeOptions());
+      if (catalogCopies.some(copy=>copy.id===value)) select.value = value;
+      else select.selectedIndex = select===from && catalogCopies.length>1 ? 1 : 0;
+    }
+    if (from.value === to.value && catalogCopies.length>1) from.selectedIndex = to.selectedIndex ? 0 : 1;
+    function reset() {
+      compareEpoch++;
+      output.replaceChildren();
+      button.disabled = !from.value || !to.value || from.value===to.value;
+    }
+    from.onchange = to.onchange = reset;
+    reset();
+    button.onclick = async () => {
+      const epoch = ++compareEpoch;
+      const a = catalogCopies.find(copy=>copy.id===from.value);
+      const b = catalogCopies.find(copy=>copy.id===to.value);
+      button.disabled = true;
+      output.textContent = t.cmp_wait;
+      try {
+        const result = await request('compare',{base:a.id,base_digest:a.sha256,id:b.id,digest:b.sha256});
+        if (epoch !== compareEpoch) return;
+        output.replaceChildren(node('b',t.cmp_summary.replace('%s',result.total).replace('%n',result.changes.length)));
+        if (result.partial) output.append(node('small',t.cmp_partial));
+        if (!result.changes.length) output.append(node('small',t.cmp_unchanged));
+        else {
+          const table = node('table');
+          table.className = 'table table-sm';
+          const header = table.createTHead().insertRow();
+          for (const title of [t.cmp_table,t.cmp_rows,t.cmp_result]) header.append(node('th',title));
+          const body = table.createTBody();
+          for (const diff of result.changes) {
+            const row = body.insertRow();
+            row.append(node('td',diff.name),node('td',(diff.before ?? '—')+' → '+(diff.after ?? '—')),
+              node('td',diff.kinds.map(key=>t['cmp_'+key]).join(' · ')));
+          }
+          output.append(table);
+        }
+      } catch (failure) {
+        if (epoch === compareEpoch) output.textContent = failure.message;
+      } finally {
+        if (epoch === compareEpoch) button.disabled = false;
+      }
+    };
+  }
+
   async function refresh() {
     const state = await request('status');
     showCloud(state.cloud);
@@ -643,7 +781,7 @@
       const row = node('div');
       const summary = node('details');
       const title = node('summary');
-      title.append(node('b', t[copy.profile] + (copy.automatic ? ' · ' + t.scheduled : '')), node('span', date(copy.completed)),
+      title.append(node('b', t[copy.profile] + (copy.automatic ? ' · ' + t.scheduled : '')), node('span',new Date(copy.completed).toISOString().slice(0,19).replace('T',' ')+' UTC'),
         node('span', t.tables + ' · ' + copy.tables), node('span', t.files + ' · ' + (copy.files || 0)), node('b', size(copy.bytes)));
       const contents = [copy.structure !== false && t.structure, copy.data !== false && t.data].filter(Boolean);
       summary.append(title, node('small', t.id + ' · ' + copy.id), node('small', t[copy.consistency]),
@@ -660,6 +798,7 @@
       if (copy.structure === false || (copy.files && root.dataset.filesRestore !== '1')) {
         actions.querySelector('[data-action="restore"]')?.remove();
       }
+      if ((!copy.structure || !copy.data) && !copy.files) actions.querySelector('[data-action="transfer"]')?.remove();
       const download = actions.querySelector('[data-action="download"]');
       if (download) {
         download.dataset.format = 'data.sql';
@@ -687,11 +826,102 @@
     for (const key of ['copies', 'log']) {
       if (!el(key).childElementCount) el(key).append(node('p', t.empty));
     }
+    catalogCopies = state.copies;
+    calendar();
+    usage(state.usage);
+    compareSetup();
     progress(state.job);
+  }
+
+  function transferDialog(copy) {
+    const dialog = el('transfer');
+    if (!dialog || !copy) return;
+    const mode = el('xfer-mode'), kind = el('xfer-kind'), url = el('xfer-url'), search = el('xfer-search');
+    const items = el('xfer-list'), message = el('xfer-error'), save = el('xfer-save');
+    const chosen = {tables:new Set(),files:new Set()};
+    const full = copy.profile==='full' && copy.consistency==='frozen' && copy.data && copy.structure;
+    let serial = 0;
+    mode.value = 'select';
+    mode.options[1].disabled = mode.options[2].disabled = !full;
+    kind.options[0].disabled = !copy.structure || !copy.data;
+    kind.options[1].disabled = !copy.files;
+    kind.value = kind.options[0].disabled ? 'files' : 'tables';
+    el('xfer-id').textContent = copy.id + ' · SHA-256 ' + copy.sha256;
+    search.value = '';
+    function validate() {
+      const total = chosen.tables.size + chosen.files.size;
+      el('xfer-count').textContent = t.transfer_pick + ' · ' + total + ' / 2048';
+      const destination = url.value.trim();
+      const valid = /^https?:\/\/[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\/(?:[a-zA-Z0-9_-]+\/)*$/.test(destination)
+        && url.validity.valid && (mode.value!=='clone' || /^https?:\/\/127\.0\.0\.1[:/]/.test(destination));
+      save.disabled = mode.value==='select' ? !total || total>2048 : !valid || !full;
+      if (mode.value!=='select') message.textContent = destination && !valid ? t.transfer_invalid : '';
+    }
+    async function find() {
+      const seq = ++serial, type = kind.value;
+      items.replaceChildren(node('small',t.history_loading));
+      message.textContent = '';
+      el('xfer-more').hidden = true;
+      try {
+        const data = await request('transfer_items',{id:copy.id,digest:copy.sha256,kind:type,search:search.value});
+        if (seq!==serial) return;
+        items.replaceChildren();
+        if (!data.items.length) items.append(node('small',t.empty));
+        for (const item of data.items) {
+          const label = node('label'), field = node('input');
+          field.type = 'checkbox';
+          field.className = 'form-check-input';
+          field.checked = chosen[type].has(item.name);
+          field.onchange = () => {
+            if (field.checked) chosen[type].add(item.name);
+            else chosen[type].delete(item.name);
+            validate();
+          };
+          label.append(field,node('span',item.name),node('small',type==='tables' ? item.size+' '+t.transfer_rows : size(item.size)));
+          items.append(label);
+        }
+        items.scrollTop = 0;
+        el('xfer-more').hidden = !data.more;
+      } catch (failure) {
+        if (seq===serial) { items.replaceChildren();message.textContent = failure.message; }
+      }
+    }
+    function selectMode() {
+      serial++;
+      const select = mode.value==='select';
+      el('xfer-choose').hidden = !select;
+      el('xfer-address').hidden = select;
+      el('xfer-help').textContent = mode.value==='clone' ? t.transfer_clone_help : t.transfer_move_help;
+      url.value = mode.value==='clone' ? 'http://127.0.0.1/' : '';
+      if (select) find();
+      validate();
+    }
+    el('xfer-close').onclick = () => dialog.close();
+    dialog.onclose = () => {serial++;items.replaceChildren();url.value='';search.value='';};
+    mode.onchange = selectMode;
+    kind.onchange = () => {search.value='';find();};
+    url.oninput = validate;
+    el('xfer-find').onclick = find;
+    search.onkeydown = event => {if (event.key==='Enter') {event.preventDefault();find();}};
+    save.onclick = () => {
+      validate();
+      if (save.disabled) return;
+      const spec = {mode:mode.value,id:copy.id,sha256:copy.sha256};
+      if (spec.mode==='select') Object.assign(spec,{tables:[...chosen.tables],files:[...chosen.files]});
+      else spec.url = url.value.trim();
+      const link = node('a');
+      link.href = URL.createObjectURL(new Blob([JSON.stringify(spec,null,2)],{type:'application/json'}));
+      link.download = 'ocn-transfer.json';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    };
+    dialog.showModal();
+    selectMode();
   }
 
   async function perform(action, id, format) {
     if (busy) return;
+    if (action === 'transfer') return transferDialog(catalogCopies.find(item=>item.id===id));
     if (action === 'download') {
       const form = node('form');
       form.method = 'post';
@@ -866,6 +1096,10 @@
         metrics.append(block);
       }
       metric(t.files, item.files);
+      if (item.event) {
+        const events = item.events?.length ? item.events : [item.event];
+        metric(t.evt_label,events.map(entry=>date(entry.at)+' · '+t['evt_'+entry.operation]+' · '+entry.code+' · '+t['evt_'+entry.stage]).join(' / '));
+      }
       metric(t.history_skipped, item.skipped);
       metric('SHA-256 · ' + t.history_storage, size(item.bytes) + ' · ' + item.timing + ' ' + t.history_ms);
       if (item.commit) {

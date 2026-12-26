@@ -28,6 +28,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         }
         $this->load->model('extension/ocn_backup/kit/setup');
         $this->model_extension_ocn_backup_kit_setup->install();
+        $this->historyEvents();
         $this->load->model('setting/cron');
         $this->model_setting_cron->deleteCronByCode('ocn_backup');
         $this->model_setting_cron->addCron('ocn_backup', 'OCN Backup', 'minute', 'extension/ocn_backup/cron/backup', false);
@@ -44,6 +45,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
         }
         $this->load->model('extension/ocn_backup/kit/setup');
         $this->model_extension_ocn_backup_kit_setup->uninstall();
+        $this->load->model('setting/event');
+        $this->model_setting_event->deleteEventByCode(self::AUTO_EVENT);
         $this->load->model('setting/cron');
         $this->model_setting_cron->deleteCronByCode('ocn_backup');
         $this->load->model('user/user_group');
@@ -51,6 +54,93 @@ final class Backup extends \Opencart\System\Engine\Controller {
             foreach (self::RIGHTS as $right) {
                 $this->model_user_user_group->removePermission((int)$group['user_group_id'], 'modify', self::PERMISSION . $right);
             }
+        }
+    }
+
+    private const AUTO_EVENT = 'ocn_backup_history_auto';
+    private array $updating = [];
+
+    private function historyEvents(): void {
+        if (getenv('OCN_HISTORY_AUTO') !== '1') return;
+        try {
+            $this->load->model('setting/event');
+            if ($this->model_setting_event->getEventByCode(self::AUTO_EVENT)) return;
+            $hooks = [
+                'controller/marketplace/installer.install/before'=>'historyBefore',
+                'controller/marketplace/installer.install/after'=>'historyAfter',
+                'controller/marketplace/installer.xml/after'=>'historyAfter',
+                'controller/marketplace/installer.uninstall/before'=>'historyBefore',
+                'controller/marketplace/installer.uninstall/after'=>'historyAfter',
+                'model/extension/*/kit/update.apply/before'=>'historyBefore',
+                'model/extension/*/kit/update.apply/after'=>'historyAfter',
+                'model/extension/*/kit/version.endpoint/after'=>'historyAfter'
+            ];
+            foreach ($hooks as $trigger=>$method) {
+                $this->model_setting_event->addEvent([
+                    'code'=>self::AUTO_EVENT, 'description'=>'OCN Backup · code history',
+                    'trigger'=>'admin/'.$trigger, 'action'=>self::ROUTE.'.'.$method,
+                    'status'=>1, 'sort_order'=>10
+                ]);
+            }
+        } catch (\Throwable) {
+            try { $this->model_setting_event->deleteEventByCode(self::AUTO_EVENT); } catch (\Throwable) {}
+            error_log('OCN Backup: failed to register code history events');
+        }
+    }
+
+    public function historyBefore(string $route = ''): void {
+        $this->historyEvent($route, true);
+    }
+
+    public function historyAfter(string $route = ''): void {
+        $this->historyEvent($route, false);
+    }
+
+    private function historyEvent(string $route, bool $before): void {
+        if (getenv('OCN_HISTORY_AUTO') !== '1' || !$this->user->isLogged()
+            || !$this->user->hasPermission('modify', 'marketplace/installer')) return;
+        try {
+            if (preg_match('~^extension/([a-zA-Z0-9_-]{1,128})/kit/(update\.apply|version\.endpoint)$~D', $route, $match)) {
+                $code = $match[1];
+                // Backup's own Kit call holds the vault lock. Handle it outside whileIdle().
+                if ($code === 'ocn_backup') return;
+                if ($match[2] === 'version.endpoint') {
+                    if (isset($this->updating[$code])) {
+                        unset($this->updating[$code]);
+                        $this->captureEvent('update', 'failed', $code);
+                    }
+                    return;
+                }
+                if ($before) $this->updating[$code] = true;
+                else unset($this->updating[$code]);
+                $this->captureEvent('update', $before ? 'before' : 'after', $code);
+                return;
+            }
+            if (!in_array($route, ['marketplace/installer.install','marketplace/installer.xml','marketplace/installer.uninstall'], true)
+                || $route !== ($this->request->get['route'] ?? '')) return;
+            $operation = $route === 'marketplace/installer.uninstall' ? 'uninstall' : 'install';
+            if ($before && $operation === 'install' && (int)($this->request->get['page'] ?? 1) !== 1) return;
+            $response = $before ? [] : json_decode($this->response->getOutput(), true);
+            if (!$before && !isset($response['error']) && !isset($response['success'])) return; // More installer pages.
+            $id = (int)($this->request->get['extension_install_id'] ?? 0);
+            if (!$id) return;
+            $this->load->model('setting/extension');
+            $code = $this->model_setting_extension->getInstall($id)['code'] ?? '';
+            if ($code && $code !== 'ocn_backup') {
+                $this->captureEvent($operation, $before ? 'before' : (isset($response['success']) ? 'after' : 'failed'), $code);
+            }
+        } catch (\Throwable) {
+            error_log('OCN Backup: failed to read installer history event');
+        }
+    }
+
+    private function captureEvent(string $operation, string $stage, string $code): void {
+        if (getenv('OCN_HISTORY_AUTO') !== '1') return;
+        try {
+            require_once DIR_EXTENSION . 'ocn_backup/system/library/history_auto.php';
+            \OcnBackup\HistoryAuto::record($operation, $stage, $code);
+        } catch (\Throwable) {
+            error_log('OCN Backup: automatic history unavailable');
         }
     }
 
@@ -125,6 +215,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
     }
 
     public function index(): void {
+        // Finish setup after an in-place update from an older version.
+        if ($this->mayInstall()) $this->historyEvents();
         $this->load->language(self::ROUTE);
         $title = $this->language->get('heading_title');
         $this->document->setTitle($title);
@@ -213,7 +305,13 @@ final class Backup extends \Opencart\System\Engine\Controller {
         try {
             $engine = Runtime::open(dirname(DIR_APPLICATION), DB_HOSTNAME, (int)DB_PORT,
                 DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PREFIX);
-            $engine->whileIdle($endpoint);
+            $this->captureEvent('update', 'before', 'ocn_backup');
+            try {
+                $engine->whileIdle($endpoint);
+            } finally {
+                $outcome = json_decode($this->response->getOutput(), true);
+                $this->captureEvent('update', isset($outcome['version']) && !isset($outcome['error']) ? 'after' : 'failed', 'ocn_backup');
+            }
         } catch (\Throwable $error) {
             $this->reject($error->getMessage() === 'busy' ? 'error_update_busy' : 'error_failed', '409 Conflict');
         }
@@ -340,6 +438,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'cloud_download', 'cloud_configure' => 'cloud',
             'schedule', 'acknowledge' => 'schedule',
             'history', 'capture', 'changes', 'diff' => 'history',
+            'compare' => 'download',
+            'transfer_items' => $this->allowed('restore') ? 'download' : null,
             'download', 'restore', 'delete' => $action,
             'status', 'preview', 'diagnostics' => '',
             default => null
@@ -405,7 +505,9 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'acknowledge' => $schedule->acknowledge(),
                 'preview' => $engine->preview($profile, $selection, $post),
                 'start' => $engine->start($profile, $selection, $post),
-                'status' => $engine->status() + ['schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
+                'transfer_items' => $engine->transferItems($id, $post['digest'] ?? '', $post['kind'] ?? '', trim($post['search'] ?? '')),
+                'compare' => $engine->compare($post['base'] ?? '', $id, $post['base_digest'] ?? '', $post['digest'] ?? ''),
+                'status' => $engine->overview() + ['schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
                 'step' => $engine->step($id, filter_var($post['cursor'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE)),
                 'delete' => $engine->delete($id),
                 'restore' => $engine->restore($id, $post['digest'] ?? '')

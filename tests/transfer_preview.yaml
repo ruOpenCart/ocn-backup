@@ -1,0 +1,11 @@
+services:
+  test:
+    tmpfs:
+      - /package:size=32m
+    volumes:
+      - ./screens/${TRANSFER_CORE}.tar:/core.tar:ro
+      - ./screens/ocn_backup.ocmod.zip:/preview.zip:ro
+      - ./theme8.sh:/theme8.sh:ro
+      - ./screens/theme8.zip:/theme.zip:ro
+    environment:
+      TRANSFER_VARIANT: ${TRANSFER_VARIANT}

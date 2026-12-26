@@ -27,7 +27,7 @@ services:
     volumes:
       - socket:/var/run/mysqld
       - ./core.tar:/core.tar:ro
-      - ../ocn_backup.ocmod:/package:ro
+      - ../ocn_backup.ocmod:/source-package:ro
       - ./transfer.sh:/transfer.sh:ro
       - ./transfer.php:/transfer.php:ro
     environment:
