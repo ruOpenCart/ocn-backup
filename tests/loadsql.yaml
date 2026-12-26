@@ -6,12 +6,13 @@ services:
       MYSQL_ROOT_HOST: "%"
       MYSQL_DATABASE: opencart
     healthcheck:
-      test: ["CMD-SHELL", "if command -v healthcheck.sh >/dev/null; then healthcheck.sh --connect --innodb_initialized; else MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot opencart -e 'SELECT 1' >/dev/null; fi"]
+      test: ["CMD-SHELL", "if command -v mariadb >/dev/null; then client=mariadb; else client=mysql; fi; MYSQL_PWD=$$MYSQL_ROOT_PASSWORD $$client --protocol=tcp -h127.0.0.1 -uroot opencart -e 'SELECT 1' >/dev/null"]
   shop:
     volumes:
       - ../:/app:ro
     environment:
       LOADSQL_FIXTURE: disposable
+      LOADSQL_MINUTES: ${LOADSQL_MINUTES:-0}
     command:
       - sh
       - -ec
