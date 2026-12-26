@@ -15,7 +15,9 @@ const origin = 'http://127.0.0.1:49172';
       const html = fs.readFileSync(path.join(root,name+'.html'),'utf8');
       assert.match(html,/OCN TEST/);
       assert.doesNotMatch(html,/PRIVATE-CANARY|(?:login|user)_token=|OCN_TRANSFER_PASSWORD/i);
-      const page = await browser.newPage({viewport:{width:1440,height:950},javaScriptEnabled:false,serviceWorkers:'block'});
+      const viewport = variant==='ai' ? {width:1024,height:1024} :
+        variant==='re1' ? {width:390,height:950} : {width:1440,height:950};
+      const page = await browser.newPage({viewport,javaScriptEnabled:false,serviceWorkers:'block'});
       let css=0;
       await page.route('**/*',route=>{
         const url = new URL(route.request().url());
