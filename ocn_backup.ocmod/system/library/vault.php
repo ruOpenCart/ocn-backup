@@ -29,7 +29,7 @@ final class Vault {
         self::check($root !== '' && is_dir($root) && realpath($root) === $root);
         $outside = [$root, (string)(getenv('OCN_STORAGE') ?: "$root/system/storage"),
             (string)(getenv('OCN_ADMIN') ?: "$root/admin")];
-        foreach (['OCN_RESTORE_DIR','OCN_PROBE_DIR','OCN_CLOUD_DIR'] as $name) {
+        foreach (['OCN_RESTORE_DIR','OCN_PROBE_DIR','OCN_CLOUD_DIR','OCN_CLOUD_AUTH_DIR','OCN_TRANSFER_DIR','OCN_RECOVERY_KIT'] as $name) {
             if (getenv($name)) $outside[] = getenv($name);
         }
         foreach ($outside as $path) self::check(realpath($path) === $path && is_dir($path));
@@ -172,17 +172,22 @@ final class Vault {
                 $state = json_decode(self::read($this->stateFile), true, 8, JSON_THROW_ON_ERROR);
                 self::check(is_array($state) && isset($state['state'], $state['next']));
             }
-            if ($action === 'status') return $state;
-            if ($action === 'tick' && time() < $state['next']) return ['state'=>'early'] + $state;
+            unset($this->store);
             try {
-                if (!in_array($action, ['list','check'], true)) $this->connect();
-                $this->key = self::readKey($this->keys . '/vault.key');
                 $c = json_decode(self::read("$this->keys/$provider.json"), true, 8, JSON_THROW_ON_ERROR);
                 $this->limit = $c['max_bytes'];
                 $hours = $c['interval_hours'];
                 self::check(is_int($hours) && $hours >= 1 && $hours <= 8760 && is_int($c['max_bytes'])
                     && $this->limit > 0 && $this->limit <= VaultStore::PART * 100000000);
                 $this->store = new VaultStore($provider, $c, $this->keys, $this->transport);
+                if (($state['target'] ?? '') !== $this->store->target()) {
+                    $state = ['state'=>'pending','last'=>null,'next'=>0];
+                }
+                unset($state['target']);
+                if ($action === 'status') return $state;
+                if ($action === 'tick' && time() < $state['next']) return ['state'=>'early'] + $state;
+                if (!in_array($action, ['list','check'], true)) $this->connect();
+                $this->key = self::readKey($this->keys . '/vault.key');
                 return $this->remote($action, $id, $digest, $state, $hours);
             } catch (Throwable $error) {
                 if (in_array($action, ['probe','tick'], true)) {

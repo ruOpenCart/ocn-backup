@@ -1,0 +1,60 @@
+services:
+  shop:
+    volumes:
+      - tls:/tls
+      - clientkey:/clientkey:ro
+    environment:
+      TEST_S3_SECRET: ${TEST_S3_SECRET:?Random test key required}
+  openssh:
+    image: atmoz/sftp@sha256:754a1f877f347223549fe6efa146ceacc099b26529a47618aa373adceda992c6
+    entrypoint: ["/bin/sh","-ec"]
+    command:
+      - |
+        umask 077
+        mkdir -p /run/sshd /jail/store
+        adduser -D -h /jail -s /bin/sh vault
+        chown root:root /jail
+        chmod 755 /jail
+        passwd -d vault >/dev/null
+        chown vault /jail/store
+        ssh-keygen -q -t ed25519 -N '' -f /tmp/server
+        ssh-keygen -q -t ecdsa -b 256 -m PEM -N '' -f /tmp/client
+        cp /tmp/client /clientkey/sftp.key
+        cp /tmp/server.pub /clientkey/host.pub
+        chown 33:33 /clientkey/*
+        cp /tmp/client.pub /etc/vault.pub
+        chmod 644 /etc/vault.pub
+        exec /usr/sbin/sshd -D -e -f /dev/null -h /tmp/server \
+          -o AuthorizedKeysFile=/etc/vault.pub -o PasswordAuthentication=no \
+          -o KbdInteractiveAuthentication=no -o PermitRootLogin=no -o DisableForwarding=yes \
+          -o ChrootDirectory=/jail -o ForceCommand=internal-sftp \
+          -o 'Subsystem=sftp internal-sftp' -o AllowUsers=vault
+    volumes:
+      - clientkey:/clientkey
+    healthcheck:
+      test: ["CMD-SHELL","test -s /clientkey/host.pub && kill -0 1"]
+      timeout: 2s
+      interval: 1s
+      retries: 15
+  object:
+    image: rustfs/rustfs@sha256:731e5da6197ab36a70be97a3fc094e9b56958c2f6ec2c1386189c5817f28b249
+    environment:
+      RUSTFS_ACCESS_KEY: vaulttest
+      RUSTFS_SECRET_KEY: ${TEST_S3_SECRET:?Random test key required}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_TLS_PATH: /opt/tls
+      RUSTFS_CONSOLE_ENABLE: "false"
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /data:uid=10001,gid=10001,mode=0700
+      - /logs:uid=10001,gid=10001,mode=0700
+    volumes:
+      - tls:/opt/tls:ro
+    healthcheck:
+      test: ["CMD","curl","-fsS","--cacert","/opt/tls/rustfs_cert.pem","--resolve","object:9000:127.0.0.1","https://object:9000/health"]
+      timeout: 3s
+      interval: 2s
+      retries: 15
+volumes:
+  tls:
+  clientkey:

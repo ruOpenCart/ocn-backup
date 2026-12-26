@@ -5,7 +5,8 @@ namespace OcnBackup;
 
 trait VaultRemote {
     private function record(array $state): array {
-        self::save($this->stateFile, json_encode($state, JSON_THROW_ON_ERROR), true);
+        $target = isset($this->store) ? $this->store->target() : '';
+        self::save($this->stateFile, json_encode($state + ['target'=>$target], JSON_THROW_ON_ERROR), true);
         return $state;
     }
 
@@ -31,8 +32,8 @@ trait VaultRemote {
         return $meta;
     }
 
-    private function parts(array $meta): \Generator {
-        self::check($meta['bytes'] <= $this->limit, 'limit');
+    private function parts(array $meta, bool $limit = true): \Generator {
+        if ($limit) self::check($meta['bytes'] <= $this->limit, 'limit');
         for ($offset = 0; $offset < $meta['bytes']; $offset += VaultStore::PART) {
             yield sprintf('ocn-%s-%08d.bin', $meta['id'], intdiv($offset, VaultStore::PART))
                 => min(VaultStore::PART, $meta['bytes'] - $offset);
@@ -100,10 +101,20 @@ trait VaultRemote {
         if ($action === 'upload') return $this->upload($id, $digest, $objects);
         if (in_array($action, ['tick','probe','list'], true)) {
             $points = [];
+            $seen = 0;
             foreach ($objects as $name=>$_) {
                 if (preg_match('/^ocn-([a-f0-9]{32})\.end$/D', $name, $match)) {
-                    self::check(count($points) < 512, 'limit');
-                    $points[] = $this->receipt($match[1]);
+                    self::check(++$seen <= 512, 'limit');
+                    $meta = $this->receipt($match[1]);
+                    // A retained receipt permits retry after an interrupted
+                    // deletion. Never advertise that partial point as ready.
+                    foreach ($this->parts($meta, false) as $part=>$_size) {
+                        if (!isset($objects[$part])) {
+                            self::check($action === 'list' || $state['last'] !== $meta['id'], 'verify');
+                            continue 2;
+                        }
+                    }
+                    $points[] = $meta;
                 }
             }
             usort($points, static fn($a,$b)=>[$b['completed'],$b['id']] <=> [$a['completed'],$a['id']]);
@@ -129,7 +140,10 @@ trait VaultRemote {
         foreach ($this->parts($meta) as $name=>$_) {
             if (isset($objects[$name])) $this->store->delete($name);
         }
+        $remaining = $this->store->inventory();
+        foreach ($this->parts($meta) as $name=>$_) self::check(!isset($remaining[$name]), 'remote');
         $this->store->delete("ocn-$id.end");
+        self::check(!isset($this->store->inventory()["ocn-$id.end"]), 'remote');
         return ['state'=>'deleted','id'=>$id];
     }
 }

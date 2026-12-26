@@ -59,7 +59,9 @@ final class VaultMock {
         }
         if (!is_file($file)) return [404,''];
         if ($method === 'DELETE') {
+            if ($this->fault === 'ignored-delete') return [204,''];
             unlink($file);
+            if ($this->fault === 'lost-delete') return [0,''];
             return [204,''];
         }
         checkVault($method === 'GET', 'Unexpected method');

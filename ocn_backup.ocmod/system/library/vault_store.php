@@ -49,6 +49,13 @@ final class VaultStore {
         return preg_match('/^ocn-[a-f0-9]{32}(?:-[0-9]{8}\.bin|\.end)$/D', $name) === 1;
     }
 
+    // Credentials may rotate without changing the storage location. A change
+    // of endpoint, SSH trust anchor, principal or namespace requires a new trial.
+    public function target(): string {
+        return hash('sha256', json_encode([$this->provider, $this->base, $this->dir, $this->config['user'],
+            $this->config['region'] ?? '', $this->config['host_sha256'] ?? ''], JSON_THROW_ON_ERROR));
+    }
+
     // Use libcurl's maintained AWS signing and SSH implementation. A build
     // lacking the required authentication option must never fall back to Basic.
     private function transfer(string $method, string $url, array $headers, string $body): array {
@@ -74,6 +81,12 @@ final class VaultStore {
                 CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256=>$c['host_sha256']
             ];
             if ($method === 'PUT') {
+                // Only publish a complete SFTP file. The next attempt truncates
+                // this same private staging file if the connection was lost.
+                $path = parse_url($url, PHP_URL_PATH);
+                $tmp = $this->dir . '.' . basename($path) . '.part';
+                $options[CURLOPT_URL] = $this->base . $tmp;
+                $options[CURLOPT_POSTQUOTE] = ["rename $tmp $path"];
                 $offset = 0;
                 $options += [CURLOPT_UPLOAD=>true, CURLOPT_INFILESIZE=>strlen($body),
                     CURLOPT_READFUNCTION=>static function ($curl, $file, int $size) use (&$offset, $body): string {

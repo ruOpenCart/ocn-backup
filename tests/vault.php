@@ -73,6 +73,10 @@ $db->query("GRANT SELECT, INSERT, CREATE, DROP, REFERENCES ON \x60ocnprobe%\x60.
 cliVault(['keygen'],'confirmation');
 cliVault(['keygen','--tested']);
 cliVault(['keygen','--tested'],'occupied');
+if ($argv[1] === 'native') {
+    require '/tests/vault_native.php';
+    exit;
+}
 [$old,$oldDigest] = snapshotVault($engine, 'database');
 $testPath = "$base/.vault-$old.enc";
 $bytes = file_get_contents($testPath);
@@ -98,6 +102,11 @@ unlink("$base/keylink");
 putenv('OCN_VAULT_KEYS=/var/www/html/admin');
 cliVault(['verify',$old,$oldDigest],'config');
 putenv("OCN_VAULT_KEYS=$keys");
+foreach (['OCN_TRANSFER_DIR','OCN_CLOUD_AUTH_DIR','OCN_RECOVERY_KIT'] as $var) {
+    putenv("$var=$keys");
+    cliVault(['verify',$old,$oldDigest],'config');
+    putenv($var);
+}
 putenv('OCN_BACKUP_DIR=/small');
 copy($testPath,"/small/.vault-$old.enc");
 cliVault(['verify',$old,$oldDigest],'disk');
@@ -177,6 +186,16 @@ foreach (VaultStore::PROVIDERS as $provider) {
     checkVault($status['state'] === 'failed' && $status['last'] === $id && !empty($status['reason']), 'Failed status');
     refuseVault(fn()=>$run('delete',$old,$oldDigest),'protected');
     checkVault($run('probe')['state'] === 'passed', 'Recovery');
+    if ($provider === 'webdav') {
+        $mock->fault = 'ignored-delete';
+        refuseVault(fn()=>$run('delete',$old,$oldDigest),'remote');
+        checkVault(count($run('list')) === 2,'Ignored delete lost marker');
+        $mock->fault = 'lost-delete';
+        refuseVault(fn()=>$run('delete',$old,$oldDigest),'paused');
+        checkVault(array_column($run('list'),'id') === [$id],'Incomplete point listed');
+        $mock->fault = '';
+        echo "PASS ignored DELETE, lost DELETE reply and hidden partial backup\n";
+    }
     $run('delete',$old,$oldDigest);
     checkVault(array_column($run('list'),'id') === [$id] && count(scandir('/var/www/autotrial')) === 2
         && !glob("$base/.inspect-*") && !$db->query("SHOW DATABASES LIKE 'ocnprobe%'")->num_rows, 'Cleanup');

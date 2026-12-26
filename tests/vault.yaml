@@ -3,6 +3,7 @@ services:
     image: ocn-php:${VAULT_PHP}
     environment:
       OCN_WEBROOT: /var/www/html
+      OCN_RECOVERY_KIT: ""
       OCN_DB_HOST: db
       OCN_DB_DATABASE: opencart
       OCN_PREFIX: oc_
@@ -21,6 +22,7 @@ services:
     image: ocn-php:${VAULT_PHP}
     environment:
       OCN_VAULT_KEYS: /var/www/vkeys
+      OCN_RECOVERY_KIT: ""
       OCN_VAULT_KIT: /kit
       OCN_DB_HOST: freshdb
       OCN_DB_DATABASE: restored

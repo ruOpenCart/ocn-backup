@@ -1,4 +1,4 @@
-param([ValidateSet('8.1.34','8.2.37','8.4.29')][string]$PhpVersion='8.1.34',[switch]$HttpsOnly)
+param([ValidateSet('8.1.34','8.2.37','8.4.29')][string]$PhpVersion='8.1.34',[switch]$HttpsOnly,[switch]$Native)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:TEST_PASSWORD=[guid]::NewGuid().ToString('N').Substring(0,16)
@@ -6,6 +6,10 @@ $env:PW_MODULES=(Resolve-Path ../../theme/build/qa/node_modules).Path
 $env:VAULT_PHP=$PhpVersion
 $p='bkvault'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $dc=@('compose','-p',$p,'-f','shop.yaml','-f','cloud.yaml','-f','vault.yaml')
+if ($Native) {
+    $dc+=@('-f','vault_native.yaml')
+    $env:TEST_S3_SECRET=[guid]::NewGuid().ToString('N')
+}
 function Invoke-VaultCompose {
     docker @dc @args
     if ($LASTEXITCODE) {throw "Failed $p ($LASTEXITCODE)"}
@@ -14,6 +18,14 @@ try {
     Write-Output "$p PHP $PhpVersion"
     Invoke-VaultCompose up -d --pull never --wait shop
     Invoke-VaultCompose exec -T shop install -d -m 0700 -o www-data -g www-data /remote /kit /small /var/www/secrets /var/www/vkeys /var/www/autotrial
+    if ($Native) {
+        Invoke-VaultCompose exec -T shop openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -batch -days 1 -subj /CN=object -addext subjectAltName=DNS:object -keyout /tls/rustfs_key.pem -out /tls/rustfs_cert.pem
+        Invoke-VaultCompose exec -T shop chown 10001:10001 /tls/rustfs_key.pem
+        Invoke-VaultCompose exec -T shop sh -ec 'echo "curl.cainfo=/tls/rustfs_cert.pem" > /usr/local/etc/php/conf.d/vault-ca.ini'
+        Invoke-VaultCompose up -d --pull never --wait object openssh
+        Invoke-VaultCompose exec -T --user www-data shop php /tests/vault.php native
+        return
+    }
     Invoke-VaultCompose exec -T --user www-data shop openssl req -x509 -newkey rsa:2048 -nodes -batch -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout /var/www/vkeys/ca.key -out /var/www/vkeys/ca.pem
     Invoke-VaultCompose exec -T --user www-data shop php -d curl.cainfo=/var/www/vkeys/ca.pem /tests/vault_https.php
     if ($HttpsOnly) { return }
@@ -26,6 +38,7 @@ try {
     docker @dc down -v
     Pop-Location
     Remove-Item Env:TEST_PASSWORD,Env:VAULT_PHP
+    if ($Native) { Remove-Item Env:TEST_S3_SECRET }
     foreach ($object in 'container','network','volume') {
         $flags=if ($object -eq 'container') {'-aq'}else{'-q'}
         $left=docker $object ls $flags --filter "label=com.docker.compose.project=$p"
