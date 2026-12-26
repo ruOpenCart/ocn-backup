@@ -17,10 +17,10 @@ $started=$false
 try {
     if ($Preview) {
         if (!$Sha256) {throw 'Pass the verified preview checksum'}
-        $version='1.2.0-beta.1'
+        $version='1.2.0-rc.1'
         $env:SOAK_ARCHIVE="$p.zip"
         $script='shop.cjs'
-        Copy-Item screens/ocn_backup.ocmod.zip "screens/$p.zip"
+        Copy-Item "screens/$version/ocn_backup.ocmod.zip" "screens/$p.zip"
     } elseif ($Sha256) {
         $version='1.1.0-rc.1'
         $env:SOAK_ARCHIVE="$p.zip"

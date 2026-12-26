@@ -16,6 +16,9 @@ final class Snapshot {
     public function __construct(private mysqli $db, private string $vault, private string $version) {}
 
     public static function compatible(string $source, string $reader): bool {
+        if ($reader === '1.2.0-rc.1') {
+            return $source === $reader || self::compatible($source, '1.2.0-beta.1');
+        }
         if ($reader === '1.2.0-beta.1') {
             return $source === $reader || self::compatible($source, '1.2.0-alpha.1');
         }
@@ -71,7 +74,7 @@ final class Snapshot {
         }
     }
 
-    public function stage(array $job, callable $progress, ?callable $freeze = null): string {
+    public function stage(array $job, callable $progress, ?callable $freeze = null, ?callable $barrier = null): string {
         $prefix = $job['prefix'];
         $this->ensure((bool)preg_match('/^[a-zA-Z0-9_]+$/D', $prefix));
         $id = $job['id'];
@@ -95,26 +98,53 @@ final class Snapshot {
         $this->blocks = [];
         $this->position = 0;
         $db = $this->db;
-        if (!$job['locked']) {
+        $active = false;
+        $schema = null;
+        $lengths = [];
+        $begin = static function () use ($db, &$active) {
             $db->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
             $db->query('START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY');
-        }
+            $active = true;
+        };
         try {
-            $dump = fn() => $this->dump($sql, $job, $progress, $export);
+            if ($barrier) {
+                $this->ensure(!$job['locked'] && !$freeze && !array_diff($job['engines'], ['InnoDB']));
+                // Pin metadata locks and AUTO_INCREMENT before admitting writers.
+                $schema = fopen("$stage/.ddl", 'x+b');
+                $this->ensure($schema && unlink("$stage/.ddl"));
+                $lengths = $barrier(function () use ($begin, $job, $schema, $db) {
+                    $begin();
+                    $sizes = [];
+                    foreach ($this->validatedOrder($job) as $name) {
+                        $ddl = $db->query("SHOW CREATE TABLE `$name`")->fetch_row()[1];
+                        $sizes[$name] = strlen($ddl);
+                        $this->ensure(fwrite($schema, $ddl) === $sizes[$name]);
+                    }
+                    return $sizes;
+                });
+                $this->ensure(rewind($schema));
+            } elseif (!$job['locked']) {
+                $begin();
+            }
+            $dump = fn() => $this->dump($sql, $job, $progress, $export, $schema, $lengths);
             $tables = $freeze ? $freeze($dump) : $dump();
-            if (!$job['locked']) {
-                $db->commit();
+            if ($active) {
+                $this->ensure($db->commit());
+                $active = false;
             }
             $this->ensure(fsync($sql));
             if ($export) {
                 $this->ensure(fsync($export));
             }
         } catch (\Throwable $error) {
-            if (!$job['locked']) {
+            if ($active) {
                 $db->rollback();
             }
             throw $error;
         } finally {
+            if (is_resource($schema)) {
+                fclose($schema);
+            }
             fclose($sql);
             if ($export) {
                 fclose($export);
@@ -241,16 +271,9 @@ final class Snapshot {
         return $columns ? ' ORDER BY ' . implode(',', $columns) : '';
     }
 
-    private function dump($sql, array $job, callable $progress, $export): array {
+    private function validatedOrder(array $job): array {
         $db = $this->db;
-        $tables = [];
         $order = $this->order($job['engines'], $job['data'] ? $job['skipRows'] : []);
-        $packet = (int)$db->query('SELECT @@max_allowed_packet')->fetch_row()[0];
-        $first = true;
-        if ($export) {
-            $header = $job['analysis'] === 'json' ? '[' : "table,row,column,type,value\r\n";
-            $this->ensure(fwrite($export, $header) === strlen($header));
-        }
         foreach ($db->query('SHOW TRIGGERS') as $trigger) {
             $this->ensure(!isset($job['engines'][$trigger['Table']]));
         }
@@ -265,8 +288,27 @@ final class Snapshot {
             $seen[$name] = true;
         }
         $this->ensure(count($seen) === count($order));
+        return $order;
+    }
+
+    private function dump($sql, array $job, callable $progress, $export, $schema, array $lengths): array {
+        $db = $this->db;
+        $tables = [];
+        $order = $schema ? array_keys($lengths) : $this->validatedOrder($job);
+        $packet = (int)$db->query('SELECT @@max_allowed_packet')->fetch_row()[0];
+        $first = true;
+        if ($export) {
+            $header = $job['analysis'] === 'json' ? '[' : "table,row,column,type,value\r\n";
+            $this->ensure(fwrite($export, $header) === strlen($header));
+        }
         foreach ($order as $name) {
-            $ddl = $db->query("SHOW CREATE TABLE `$name`")->fetch_row()[1] . ";\n";
+            if ($schema) {
+                $ddl = stream_get_contents($schema, $lengths[$name]);
+                $this->ensure(is_string($ddl) && strlen($ddl) === $lengths[$name]);
+            } else {
+                $ddl = $db->query("SHOW CREATE TABLE `$name`")->fetch_row()[1];
+            }
+            $ddl .= ";\n";
             $this->ensure(!preg_match('/DATA DIRECTORY|INDEX DIRECTORY|TABLESPACE|PARTITION BY/i', $ddl));
             if (!$job['structure']) {
                 $ddl = "-- Data for $name\n";
@@ -292,36 +334,39 @@ final class Snapshot {
             $digest = hash_init('sha256');
             $rows = $include ? $db->query("SELECT * FROM `$name`$sort", MYSQLI_USE_RESULT) : null;
             $count = 0;
-            while (($row = $rows?->fetch_row()) !== null) {
-                $this->ensure(is_array($row) && count($row) === count($types));
-                if ($sort !== '') {
-                    hash_update($digest, serialize($row));
-                }
-                if ($export) {
-                    $this->exportRow($export, $job['analysis'], $name, $columns, $types, $row, $count + 1, $first);
-                    $first = false;
-                }
-                $values = [];
-                foreach ($row as $index => $value) {
-                    if ($value === null) {
-                        $values[] = 'NULL';
-                    } elseif ($types[$index] === 'number') {
-                        $this->ensure((bool)preg_match('/^-?[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?$/iD', $value));
-                        $values[] = $value;
-                    } else {
-                        $hex = "X'" . bin2hex($value) . "'";
-                        $values[] = $types[$index] === 'binary' ? $hex : "CONVERT($hex USING utf8mb4)";
+            try {
+                while (($row = $rows?->fetch_row()) !== null) {
+                    $this->ensure(is_array($row) && count($row) === count($types));
+                    if ($sort !== '') {
+                        hash_update($digest, serialize($row));
+                    }
+                    if ($export) {
+                        $this->exportRow($export, $job['analysis'], $name, $columns, $types, $row, $count + 1, $first);
+                        $first = false;
+                    }
+                    $values = [];
+                    foreach ($row as $index => $value) {
+                        if ($value === null) {
+                            $values[] = 'NULL';
+                        } elseif ($types[$index] === 'number') {
+                            $this->ensure((bool)preg_match('/^-?[0-9]+(?:\.[0-9]+)?(?:e[+-]?[0-9]+)?$/iD', $value));
+                            $values[] = $value;
+                        } else {
+                            $hex = "X'" . bin2hex($value) . "'";
+                            $values[] = $types[$index] === 'binary' ? $hex : "CONVERT($hex USING utf8mb4)";
+                        }
+                    }
+                    $statement = "INSERT INTO `$name` VALUES (" . implode(',', $values) . ");\n";
+                    $this->ensure(strlen($statement) + 1 < $packet);
+                    $this->write($sql, $statement);
+                    $count++;
+                    if ($count % 4096 === 0) {
+                        $progress(count($tables), ftell($sql));
                     }
                 }
-                $statement = "INSERT INTO `$name` VALUES (" . implode(',', $values) . ");\n";
-                $this->ensure(strlen($statement) + 1 < $packet);
-                $this->write($sql, $statement);
-                $count++;
-                if ($count % 4096 === 0) {
-                    $progress(count($tables), ftell($sql));
-                }
+            } finally {
+                $rows?->free();
             }
-            $rows?->free();
             $tables[$name] = ['ddl_bytes' => strlen($ddl), 'rows' => $count];
             if ($sort !== '') {
                 $tables[$name]['rows_sha256'] = hash_final($digest);

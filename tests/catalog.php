@@ -13,6 +13,8 @@ foreach ($release['ocn_schema']['from'] as $from) {
     expectCatalog(\OcnBackup\Snapshot::compatible($from,$release['version']));
 }
 expectCatalog(!\OcnBackup\Snapshot::compatible('1.2.0-beta.1','1.2.0-alpha.1'));
+expectCatalog(\OcnBackup\Snapshot::compatible('1.2.0-beta.1','1.2.0-rc.1'));
+expectCatalog(!\OcnBackup\Snapshot::compatible('1.2.0-rc.2','1.2.0-rc.1'));
 expectCatalog(!\OcnBackup\Snapshot::compatible('1.2.0-beta.2','1.2.0-beta.1'));
 echo "PASS declared reader versions and downgrade rejection\n";
 $at = strtotime('2024-02-29 12:00:00 UTC');

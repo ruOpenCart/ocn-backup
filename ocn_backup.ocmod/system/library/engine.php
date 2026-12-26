@@ -373,17 +373,26 @@ final class Engine {
         if (!$job['groups']) {
             if (isset($job['automatic']) && $job['consistency'] === 'frozen') {
                 $job['locked'] = true;
-                return $this->readLocked($job, fn () => $this->snapshot->stage($job, $progress));
+                return $this->snapshot->stage($job, $progress, fn(callable $dump) => $this->readLocked($job, $dump));
             }
             return $this->snapshot->stage($job, $progress);
         }
         $this->requireTrue($this->guarded());
-        // Pre-copy while the store is live. Only a complete match under both
-        // locks permits the SQL dump. Any drift aborts the unpublished stage.
+        // Pre-copy while the store is live. Verify all files again under the writer
+        // guard before pinning the database view. Any drift aborts the unpublished stage.
         $files = $this->files();
         $stage = "$this->vault/.{$job['id']}";
         $this->requireTrue((is_dir($stage) || mkdir($stage,0700)) && realpath($stage) === $stage && !(fileperms($stage) & 0077));
         $job['file_manifest'] = $files->capture($job['id'], $job['groups'], $job['parent'], $fileProgress);
+        if ($job['engines'] && !array_diff($job['engines'], ['InnoDB'])) {
+            $this->db->query('SET SESSION lock_wait_timeout=15');
+            return $this->snapshot->stage($job, $progress, null, static fn(callable $pin) =>
+                Writers::pause(static function () use ($files, $job, $pin) {
+                    $files->unchanged($job['id'], $job['file_manifest']);
+                    return $pin();
+                })
+            );
+        }
         $job['locked'] = true;
         return $this->snapshot->stage($job, $progress, function (callable $dump) use ($files, $job) {
             return Writers::pause(fn() => $this->readLocked($job, function () use ($files, $job, $dump) {
