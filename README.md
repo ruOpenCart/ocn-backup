@@ -1,4 +1,8 @@
-# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.1.0
+# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.2.0-alpha.1
+
+Исходники в этой ветке предназначены для испытаний. [Руководство и протокол 1.2.0-alpha.1](ALPHA120.md) · [План](PLAN.md) · [Перенос и клонирование](TRANSFER.md) · [Шифрование и хранилища](VAULT.md) · [Уведомления и история](NOTIFY.md)
+
+## Стабильный выпуск 1.1.0
 
 ![OCN — Резервные копии для OpenCart 4.1](images/banner.png)
 
