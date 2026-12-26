@@ -111,6 +111,12 @@ final class TransferClone {
             'session_expire'=>3600,'session_samesite'=>'Strict','customer_group_id'=>1,'login_attempts'=>5,
             'product_description_length'=>100, 'logo'=>'opencart-logo.png','icon'=>'cart.png', 'error_log'=>0,'error_display'=>0,
             'error_filename'=>'error.log','encryption'=>bin2hex(random_bytes(24))];
+        // Known local defaults for typed tax and image APIs. Never copy source settings.
+        $settings['tax'] = 0;
+        foreach (['product'=>228,'thumb'=>320,'popup'=>640,'additional'=>74,'category'=>80,'cart'=>47,
+            'compare'=>90,'related'=>200,'wishlist'=>47,'location'=>268,'article'=>360,'topic'=>180] as $use=>$size) {
+            $settings['image_'.$use.'_width'] = $settings['image_'.$use.'_height'] = $size;
+        }
         $insert = $db->prepare("INSERT INTO ".$p."setting SET store_id=0,code=?,".chr(96)."key".chr(96)."=?,value=?,serialized=?");
         foreach ($settings as $key=>$value) $insert->execute(['config','config_'.$key,$value,0]);
         $description = [];

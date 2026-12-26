@@ -1,0 +1,15 @@
+services:
+  renderer:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    network_mode: none
+    environment:
+      NODE_PATH: /pw
+    volumes:
+      - ./clone_view.cjs:/view.cjs:ro
+      - ../../theme/build/qa/node_modules:/pw:ro
+      - ./screens/${CAPTURE_PREFIX:-clone}-stock:/input/clone-stock:ro
+      - ./screens/${CAPTURE_PREFIX:-clone}-ai:/input/clone-ai:ro
+      - ./screens/${CAPTURE_PREFIX:-clone}-re1:/input/clone-re1:ro
+      - ./screens/${CAPTURE_PREFIX:-clone}-re2:/input/clone-re2:ro
+      - ./screens/clone-render:/output
+    command: ["node", "/view.cjs"]

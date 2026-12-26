@@ -155,13 +155,15 @@ try {
     fclose($socket);
     $curl = curl_init();
     curl_setopt_array($curl,[CURLOPT_TIMEOUT=>45, CURLOPT_RETURNTRANSFER=>true]);
-    foreach ([''=>200,'admin/'=>200,'config.php'=>404,'index.php?route=api/cart'=>403] as $route=>$status) {
+    $searchRoute = 'index.php?route=product/search&search=Test';
+    foreach ([''=>200,$searchRoute=>200,'admin/'=>200,'config.php'=>404,'index.php?route=api/cart'=>403] as $route=>$status) {
         curl_setopt($curl,CURLOPT_URL,$clone['url'].$route);
         $html=curl_exec($curl);
         verify(curl_getinfo($curl,CURLINFO_RESPONSE_CODE)===$status
             && ($status!==200 || str_contains($html,'<strong>OCN TEST</strong>'))
-            && !str_contains($html,$targetPass), 'Launcher check '.$route);
-        if ($route==='' && is_dir('/capture')) {
+            && !str_contains($html,$targetPass), 'Launcher check '.$route.' HTTP '.curl_getinfo($curl,CURLINFO_RESPONSE_CODE).' errno '.curl_errno($curl));
+        if ($route===$searchRoute) verify(preg_match('~Test [1-9][0-9]*~',$html)===1,'Synthetic storefront catalog');
+        if (($route==='' || $route===$searchRoute) && is_dir('/capture')) {
             $public = preg_replace('~<script\b[^>]*>.*?</script\s*>~is','',$html);
             verify(!preg_match('/user_token|login_token|csrf|PRIVATE-CANARY|password=|api_token/i',$public)
                 && !str_contains($public,$adminPass) && !str_contains($public,$password), 'No secrets in storefront');
@@ -174,7 +176,8 @@ try {
                 if (!is_dir(dirname($asset))) mkdir(dirname($asset),0700,true);
                 verify(copy($file->getPathname(),$asset),'Capture asset');
             }
-            verify(file_put_contents('/capture/index.html',$public)===strlen($public),'Capture storefront');
+            $page = $route==='' ? 'index' : 'catalog';
+            verify(file_put_contents('/capture/'.$page.'.html',$public)===strlen($public),'Capture storefront');
         }
     }
 } finally {
