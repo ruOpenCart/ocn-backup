@@ -247,6 +247,9 @@
       el('enabled').checked = schedule.enabled;
       el('schedule-profile').value = schedule.profile;
       el('probe-days').value = schedule.probe_days || 0;
+      const policyLocked = el('probe-days').disabled && !!schedule.probe_days;
+      el('schedule-profile').disabled = el('enabled').disabled = policyLocked;
+      el('probe-locked').hidden = !policyLocked;
       for (const key of ['time', 'daily', 'weekly']) el(key).value = schedule[key];
       scheduleConfirmation();
     }
@@ -266,8 +269,9 @@
     const saving = action === 'schedule';
     const payload = saving ? {
       enabled: Number(el('enabled').checked), time: el('time').value, profile: el('schedule-profile').value,
-      daily: el('daily').value, weekly: el('weekly').value, probe_days: el('probe-days').value, tested: Number(el('tested').checked)
+      daily: el('daily').value, weekly: el('weekly').value, tested: Number(el('tested').checked)
     } : {};
+    if (saving && !el('probe-days').disabled) payload.probe_days = el('probe-days').value;
     const result = el('schedule-result');
     result.textContent = '';
     busy = true;
@@ -852,8 +856,11 @@
       const total = chosen.tables.size + chosen.files.size;
       el('xfer-count').textContent = t.transfer_pick + ' · ' + total + ' / 2048';
       const destination = url.value.trim();
+      const local = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{3,4})\/$/.exec(destination);
+      const port = Number(local?.[1]);
+      const isolated = port >= 1024 && port <= 65535 && port !== 4360 && !(port >= 4382 && port <= 4390);
       const valid = /^https?:\/\/[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\/(?:[a-zA-Z0-9_-]+\/)*$/.test(destination)
-        && url.validity.valid && (mode.value!=='clone' || /^https?:\/\/127\.0\.0\.1[:/]/.test(destination));
+        && url.validity.valid && (mode.value!=='clone' || isolated);
       save.disabled = mode.value==='select' ? !total || total>2048 : !valid || !full;
       if (mode.value!=='select') message.textContent = destination && !valid ? t.transfer_invalid : '';
     }
@@ -891,8 +898,9 @@
       const select = mode.value==='select';
       el('xfer-choose').hidden = !select;
       el('xfer-address').hidden = select;
+      el('clone-check').hidden = mode.value !== 'clone';
       el('xfer-help').textContent = mode.value==='clone' ? t.transfer_clone_help : t.transfer_move_help;
-      url.value = mode.value==='clone' ? 'http://127.0.0.1/' : '';
+      url.value = mode.value==='clone' ? 'http://127.0.0.1:49172/' : '';
       if (select) find();
       validate();
     }

@@ -184,6 +184,16 @@ async function run(browser) {
         csrf,action:'schedule',enabled:'1',tested:'1',time:'03:00',profile:'full',daily:'7',weekly:'4',probe_days:'1'
       }});
       assert.equal(attempt.status(),403);
+      const plan={csrf,action:'schedule',enabled:'1',tested:'1',time:'03:00',profile:'full',daily:'7',weekly:'4'};
+      const savePlan = values => planner.request.post(endpoint(route+'.api'), {form:{...plan,...values}});
+      assert.equal((await savePlan({probe_days:'0'})).status(),403);
+      assert.equal((await savePlan({profile:'database'})).status(),409);
+      assert.equal((await savePlan({enabled:'0'})).status(),409);
+      const existing=(await post('status')).schedule;
+      const saved=await savePlan({time:existing.time,daily:existing.daily,weekly:existing.weekly});
+      assert.equal(saved.status(),200);
+      assert.equal((await saved.json()).probe_days,7);
+      console.log('PASS schedule-only edits preserve trial, profile and switch');
       await planner.close();
       console.log('PASS schedule operator without restore permission denied automatic trial');
     }
@@ -295,12 +305,18 @@ async function run(browser) {
   await transient.route(/backup\.api/, async interception => {
     const data = interception.request().postData() || '';
     if (!data.includes('name="action"\r\n\r\nstep')) return interception.continue();
-    const reply = await interception.fetch({timeout:120000});
-    first = await reply.json();
-    await interception.abort('connectionreset');
+    try {
+      const reply = await interception.fetch({timeout:120000});
+      first = await reply.json();
+    } catch (err) {
+      // Playwright's raw HTTP errors contain cookies and admin URLs.
+      first = {state:'request_failed',reason:err.name};
+    } finally {
+      await interception.abort('connectionreset').catch(()=>{});
+    }
   });
   await transient.click('#bk-resume');
-  await transient.waitForSelector('#bk-error:not([hidden])',{timeout:120000});
+  await transient.waitForSelector('#bk-error:not([hidden])',{timeout:135000});
   assert.match(await transient.locator('#bk-error').innerText(),/No response from the server/);
   await transient.waitForSelector('#bk-resume:not([hidden])');
   if (process.env.ACCEPT_RUN==='hosting') {
@@ -376,10 +392,16 @@ async function run(browser) {
   await page.fill('#bk-xfer-url','https://new.example.test/shop/');
   assert.deepEqual(await saveRequest(),{...common,mode:'move',url:'https://new.example.test/shop/'});
   await page.selectOption('#bk-xfer-mode','clone');
+  assert.match(await page.locator('#bk-clone-check').innerText(),/Перед клонированием/);
+  assert.match(await page.locator('#bk-clone-check').innerText(),/AI Simple.*RE1.*RE2/);
   await page.fill('#bk-xfer-url','https://new.example.test/');
   assert.ok(await page.isDisabled('#bk-xfer-save'));
-  await page.fill('#bk-xfer-url','http://127.0.0.1/');
-  assert.deepEqual(await saveRequest(),{...common,mode:'clone',url:'http://127.0.0.1/'});
+  for(const invalid of ['https://127.0.0.1:49172/','http://127.0.0.1:80/','http://127.0.0.1:99999/','http://127.0.0.1:49172/shop/']){
+    await page.fill('#bk-xfer-url',invalid);
+    assert.ok(await page.isDisabled('#bk-xfer-save'));
+  }
+  await page.fill('#bk-xfer-url','http://127.0.0.1:49172/');
+  assert.deepEqual(await saveRequest(),{...common,mode:'clone',url:'http://127.0.0.1:49172/'});
   await page.locator('#bk-transfer').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-wizard.png'});
   await page.click('#bk-xfer-close');
   console.log('PASS transfer selection, migration, isolated clone and JSON whitelist');
@@ -464,6 +486,14 @@ async function run(browser) {
   await shot('en-dark');
   await openTab('copies');
   await shot('calendar-dark');
+  await transfer.click();
+  await page.selectOption('#bk-xfer-mode','clone');
+  assert.match(await page.locator('#bk-clone-check').innerText(),/Before cloning/);
+  await page.locator('#bk-transfer').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-clone-dark.png'});
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await page.locator('#bk-transfer').evaluate(node=>node.scrollWidth<=node.clientWidth));
+  await page.press('#bk-xfer-url','Escape');
+  await page.locator('#bk-transfer').waitFor({state:'hidden'});
   await page.setViewportSize({width:390,height:844});
   await shot('calendar-mobile');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));

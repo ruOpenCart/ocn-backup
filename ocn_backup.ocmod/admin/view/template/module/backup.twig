@@ -221,6 +221,7 @@
                 <div>
                   <strong id="bk-probe-result" role="status"></strong>
                   <small>{{ t.probe_help }}</small>
+                  <small id="bk-probe-locked" hidden>{{ t.probe_locked }}</small>
                 </div>
               </div>
               {% if can_schedule %}
@@ -525,6 +526,14 @@
         <label for="bk-xfer-url">{{ t.transfer_dest }}</label>
         <input id="bk-xfer-url" type="url" class="form-control" maxlength="512" autocomplete="off">
         <small id="bk-xfer-help"></small>
+        <section id="bk-clone-check" hidden aria-labelledby="bk-clone-title">
+          <b id="bk-clone-title"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> {{ t.transfer_clone_safety }}</b>
+          <ul>
+            <li>{{ t.transfer_clone_seed }}</li>
+            <li>{{ t.transfer_clone_isolated }}</li>
+            <li>{{ t.transfer_clone_blocked }}</li>
+          </ul>
+        </section>
       </div>
       <div id="bk-xfer-choose">
         <label for="bk-xfer-kind">{{ t.transfer_content }}</label>

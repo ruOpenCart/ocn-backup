@@ -405,6 +405,11 @@
 @media(max-width:1050px){.bk-catalog{grid-template-columns:1fr}.bk-calendar #bk-days{max-width:480px;margin-inline:auto}}
 
 #bk-transfer {width:min(675px,94%);max-height:92vh;overflow:auto;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:22px;overflow-wrap:anywhere}
+#bk-clone-check {background:var(--tint);padding:12px 16px;border-radius:10px;margin-top:10px;font-size:13px;line-height:1.45}
+#bk-clone-title i {margin-inline-end:4px;color:var(--accent)}
+#bk-clone-check ul {padding-inline-start:18px;margin:6px 0 0}
+#bk-clone-check li+li {margin-top:4px}
+#bk-xfer-url {margin-bottom:5px}
 #bk-transfer::backdrop {background:rgba(10,25,42,.55)}
 #bk-transfer strong {font-size:19px}
 #bk-transfer label[for],#bk-transfer h3 {display:block;margin:18px 0 7px;font-size:15px;font-weight:600}

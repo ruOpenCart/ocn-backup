@@ -445,7 +445,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             default => null
         };
         if ($right === null || ($right && !$this->allowed($right)) || ($action === 'restore' && !$this->trial())
-            || ($action === 'schedule' && !empty($post['probe_days']) && !$this->allowed('restore'))
+            || ($action === 'schedule' && array_key_exists('probe_days', $post) && !$this->allowed('restore'))
             || (($action === 'delete' || ($action === 'schedule' && ($post['enabled'] ?? '') === '1'))
                 && ($post['tested'] ?? '') !== '1')) {
             $this->reject('error_permission');
@@ -496,12 +496,20 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 require_once DIR_EXTENSION . 'ocn_backup/system/library/history.php';
                 $history = new \OcnBackup\History(dirname(DIR_APPLICATION), rtrim(DIR_APPLICATION, '/'), getenv('OCN_BACKUP_DIR'));
             }
+            if ($action === 'schedule' && !$this->allowed('restore') && ($post['enabled'] ?? '') === '1') {
+                $this->load->model('setting/cron');
+                $cron = $this->model_setting_cron->getCronByCode('ocn_backup');
+                if (empty($cron['status']) && $schedule->status()['probe_days']) {
+                    $this->reject('error_permission');
+                    return;
+                }
+            }
             $result = match ($action) {
                 'history' => $history->status(),
                 'capture' => $history->capture(($post['git'] ?? '') === '1'),
                 'changes' => $history->changes($id, $post['base'] ?? ''),
                 'diff' => $history->diff($id, $post['base'] ?? '', $post['path'] ?? ''),
-                'schedule' => $schedule->configure($post),
+                'schedule' => $schedule->configure($post, null, $this->allowed('restore')),
                 'acknowledge' => $schedule->acknowledge(),
                 'preview' => $engine->preview($profile, $selection, $post),
                 'start' => $engine->start($profile, $selection, $post),

@@ -67,12 +67,17 @@ final class Schedule {
         }
     }
 
-    public function configure(array $input, ?int $now = null): array {
+    public function configure(array $input, ?int $now = null, bool $canRestore = true): array {
         $now ??= time();
-        return $this->locked(function (array &$data) use ($input, $now) {
+        return $this->locked(function (array &$data) use ($input, $now, $canRestore) {
+            // Keep the existing rehearsal policy under the same lock as the edit.
+            if (!$canRestore && (array_key_exists('probe_days', $input) || ($data['probe_days']
+                && (($input['profile'] ?? '') !== $data['profile'] || ($input['enabled'] ?? '') !== ($data['enabled'] ? '1' : '0'))))) {
+                throw new RuntimeException('permission');
+            }
             $daily = filter_var($input['daily'] ?? '', FILTER_VALIDATE_INT);
             $weekly = filter_var($input['weekly'] ?? '', FILTER_VALIDATE_INT);
-            $interval = filter_var($input['probe_days'] ?? 0, FILTER_VALIDATE_INT);
+            $interval = filter_var($input['probe_days'] ?? $data['probe_days'], FILTER_VALIDATE_INT);
             $time = $input['time'] ?? '';
             $profile = $input['profile'] ?? '';
             $enabled = ($input['enabled'] ?? '') === '1';
