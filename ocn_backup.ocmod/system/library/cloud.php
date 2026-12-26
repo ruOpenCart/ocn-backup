@@ -162,7 +162,7 @@ final class Cloud {
         unlink($receipt);
     }
 
-    private function download(array $meta): void {
+    private function download(array $meta, bool $trial = false): array {
         $this->info['bytes'] = $meta['bytes'];
         $this->info['offset'] = 0;
         self::check(disk_free_space($this->vault) > $meta['bytes'] * 2 + 16777216);
@@ -176,7 +176,9 @@ final class Cloud {
                 $this->info['offset'] += strlen($bytes);
             }
             self::check(fsync($file) && hash_equals($meta['hash'], hash_file('sha256', $tmp)));
+            if ($trial) return $this->engine->inspectArchive($meta['id'], $meta['digest'], $tmp, $this->key, true);
             $this->engine->cloudArchive($meta['id'], $meta['digest'], $tmp, $this->key, true);
+            return [];
         } finally {
             fclose($file);
             unlink($tmp);
@@ -214,11 +216,24 @@ final class Cloud {
             } else {
                 $marker = "ocn-$id.end";
                 $meta = $this->open($this->store->get($marker), $id, $digest);
+                if ($action === 'probe') {
+                    $result = $this->download($meta, true);
+                    $this->report('verified');
+                    return $result;
+                }
                 if ($action === 'download') {
                     $this->download($meta);
                     $this->report('downloaded');
                 } else {
                     self::check($action === 'delete' && $tested);
+                    $queuePath = $this->base . '.queue.json';
+                    if (file_exists($queuePath) || is_link($queuePath)) {
+                        $handle = ControlFile::open($queuePath,'rb');
+                        try {
+                            $queue = json_decode(stream_get_contents($handle),true,64,JSON_THROW_ON_ERROR);
+                            self::check(is_array($queue) && ($queue['probe']['pinned'] ?? '') !== $id);
+                        } finally { fclose($handle); }
+                    }
                     // Keep the authenticated marker until all parts have been removed so a retry can finish.
                     for ($offset = 0; $offset < $meta['bytes']; $offset += self::PART) {
                         $name = $this->part($id, $offset);

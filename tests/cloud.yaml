@@ -1,6 +1,9 @@
 services:
   shop:
     environment:
+      OCN_PROBE_DIR: /var/www/autotrial
+      OCN_PROBE_USER: audit5
+      OCN_PROBE_PASSWORD: ${TEST_PASSWORD}probe-secret
       OCN_CLOUD_MODE: mock
       OCN_CLOUD_DIR: /var/www/secrets
       OCN_RECOVERY_KIT: /kit

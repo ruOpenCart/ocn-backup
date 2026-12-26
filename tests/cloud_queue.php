@@ -46,6 +46,10 @@ $status = static fn($provider) => $queue->status()['providers'][$provider];
 $state = static fn($provider) => array_column($status($provider)['points'], null, 'id');
 $scheduled = static fn() => $engine->scheduled('database', static function () {});
 $old = $scheduled();
+$db = new mysqli(DB_HOSTNAME,DB_USERNAME,DB_PASSWORD,DB_DATABASE,(int)DB_PORT);
+$password = $db->real_escape_string(getenv('OCN_PROBE_PASSWORD'));
+$db->query("CREATE USER 'audit5'@'%' IDENTIFIED BY '$password'");
+$db->query("GRANT SELECT, INSERT, CREATE, DROP, REFERENCES ON `ocnprobe%`.* TO 'audit5'@'%'");
 $manual = $engine->start('full');
 while (!in_array($manual['state'], ['done','failed'], true)) $manual = $engine->step($manual['id'], $manual['cursor']);
 $id = $manual['id'];
@@ -66,8 +70,34 @@ foreach (Cloud::PROVIDERS as $p) {
     $inode = fileinode("/var/www/vault/$id");
     expectQueue($tick($p) === 'done' && fileinode("/var/www/vault/$id") === $inode
         && !glob('/var/www/vault/.cloud-check-*'), 'Verify without replacement');
+    $setting = 'OCN_CLOUD_PROBE_DAYS_'.strtoupper($p);
+    putenv($setting.'=1');
+    $result = $tick($p);
+    $probe = $status($p)['probe'];
+    expectQueue($result==='done' && $probe['state']==='passed' && $probe['pinned']===$id
+        && $probe['tables']===$engine->status()['copies'][0]['tables'] && $probe['files']===$engine->status()['copies'][0]['files'] && $probe['files']>4000 && $tick($p)==='idle', 'Probe '.json_encode($probe));
+    putenv($setting);
+    echo "PASS $p scheduled restore and cooldown\n";
     echo "PASS $p manual transfer, digest and local pins, scratch verification\n";
 }
+$control = '/var/www/vault/.cloud-mock-google.queue.json';
+$expire = static function () use ($control) {
+    $state = json_decode(file_get_contents($control),true,16,JSON_THROW_ON_ERROR);
+    $state['probe']['next'] = 0;
+    file_put_contents($control,json_encode($state,JSON_THROW_ON_ERROR));
+};
+putenv('OCN_CLOUD_PROBE_DAYS_GOOGLE=1');
+$expire();
+[, $store] = $client('google');
+$badClient = static fn()=>['legacy',$store,random_bytes(32)];
+expectQueue($queue->process('google',$badClient,$open)==='error'
+    && $status('google')['probe']['state']==='failed' && $status('google')['probe']['pinned']===$id
+    && !glob('/var/www/vault/.inspect-*') && $tick('google')==='idle','Wrong key and retry delay');
+deniedQueue(fn()=>(new Cloud('google',$engine,$store,$key))->run('delete',$id,$digest,true),'Pinned remote delete');
+$expire();
+expectQueue($tick('google')==='done' && $status('google')['probe']['state']==='passed','Trial retry');
+putenv('OCN_CLOUD_PROBE_DAYS_GOOGLE');
+echo "PASS failed probe, last verified point retained, retry and cleanup\n";
 $engine->delete($id);
 $queue->enqueue('google', 'download', $id);
 expectQueue($tick('google') === 'done' && $state('google')[$id]['local'], 'Publish downloaded point');

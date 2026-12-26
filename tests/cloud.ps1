@@ -14,7 +14,7 @@ $browser=@('run','--rm','--no-deps','browser','node','shop.cjs')
 $fresh=@('exec','-T','--user','www-data','fresh','php')
 try {
     Invoke-CloudTest up -d --pull never --wait shop
-    Invoke-CloudTest exec -T shop install -d -m 0700 -o www-data -g www-data /remote /kit /var/www/secrets
+    Invoke-CloudTest exec -T shop install -d -m 0700 -o www-data -g www-data /remote /kit /var/www/secrets /var/www/autotrial
     if ($Scenario -ne 'recovery') {
         Invoke-CloudTest @php "/tests/cloud_$Scenario.php"
         return

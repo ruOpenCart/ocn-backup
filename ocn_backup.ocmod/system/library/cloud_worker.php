@@ -19,6 +19,10 @@ if (getenv('OCN_CLOUD_MODE') !== 'live' || !is_dir($root) || realpath($root) !==
     throw new RuntimeException('offline');
 }
 if (getenv('OCN_DB_DATABASE')) {
+    define('DB_DATABASE', getenv('OCN_DB_DATABASE'));
+    define('DB_USERNAME', (string)getenv('OCN_DB_USER'));
+    define('DB_HOSTNAME', (string)getenv('OCN_DB_HOST'));
+    define('DB_PORT', (int)(getenv('OCN_DB_PORT') ?: 3306));
     $open = static fn(): Engine => Runtime::open($root, (string)getenv('OCN_DB_HOST'),
         (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'),
         (string)getenv('OCN_DB_PASSWORD'), getenv('OCN_DB_DATABASE'), (string)getenv('OCN_PREFIX'));

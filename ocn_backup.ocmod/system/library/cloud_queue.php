@@ -122,6 +122,7 @@ final class CloudQueue {
             $job = $data['job'];
             if ($job) $job['pending'] = count($data['tasks']);
             $providers[$p] = compact('points','job') + [
+                'probe'=>$data['probe'] ?? null,
                 'connected'=>$data['connected'], 'heartbeat'=>$data['heartbeat'],
                 'reauthorize'=>!empty($data['reauthorize']),
                 'ready'=>$this->ready($p, $data),
@@ -244,20 +245,62 @@ final class CloudQueue {
         $data['points'] = $points;
     }
 
-    private function rotate(Cloud $cloud, array &$data, string $fresh): void {
+    private static function probeDays(string $provider): int {
+        $value = getenv('OCN_CLOUD_PROBE_DAYS_' . strtoupper($provider));
+        if ($value === false || $value === '' || $value === '0') return 0;
+        self::check((bool)preg_match('/^([1-9]|[12][0-9]|30)$/D', $value));
+        return (int)$value;
+    }
+
+    // Only a successful upload by this queue can supply the digest for
+    // unattended import. Never trust a listing or a manual download receipt.
+    private function trial(string $provider, array &$data, CloudStore $store, string $key): string {
+        $days = self::probeDays($provider);
+        if (!$days || ($data['probe']['next'] ?? 0) > time()) return 'idle';
+        $eligible = array_filter($data['points'], static fn($item) => !empty($item['uploaded_here'])
+            && in_array($item['profile'], ['full','database'], true));
+        if (!$eligible) return 'idle';
+        uasort($eligible, static fn($a,$b)=>$b['at'] <=> $a['at'] ?: strcmp($a['id'],$b['id']));
+        $point = reset($eligible);
+        $previous = $data['probe']['pinned'] ?? '';
+        $data['probe'] = ['id'=>$point['id'],'at'=>time(),'state'=>'running','pinned'=>$previous,'next'=>time()+900];
+        $this->save($provider,$data);
+        try {
+            $cloud = new Cloud($provider,$this->engine,$store,$key);
+            $result = $cloud->run('probe',$point['id'],$point['sha256']);
+            self::check(($result['id'] ?? null) === $point['id'] && $result['tables'] > 0);
+            $data['probe'] = ['state'=>'passed','at'=>time(),'next'=>time()+86400*$days,
+                'pinned'=>$point['id'],'id'=>$point['id'],'tables'=>$result['tables'],'files'=>$result['files']];
+            self::record($data, 'probe', 'done', $point['id']);
+            return 'done';
+        } catch (Throwable $error) {
+            $data['probe']['state'] = 'failed';
+            $data['probe']['error'] = self::reason($error);
+            self::record($data, 'probe', 'error', $point['id'], $data['probe']['error']);
+            $this->engine->notifyFailure('probe','verify',$provider);
+            return 'error';
+        }
+    }
+
+    private function rotate(Cloud $cloud, array &$data, string $fresh, string $provider): void {
+        $days = self::probeDays($provider);
+        $pin = $data['probe']['pinned'] ?? '';
+        if ($days && (($data['probe']['state'] ?? '') !== 'passed' || $data['probe']['next'] <= time()
+            || !$pin || !isset($data['points'][$pin]))) return;
         $profile = $data['points'][$fresh]['profile'];
         $automatic = array_filter($data['points'], static fn($point) =>
             $point['automatic'] && $point['profile'] === $profile && $point['sha256'] !== '');
         if (count($automatic) <= $data['keep']) return;
         $ids = $cloud->run('list');
         self::check(in_array($fresh, $ids, true));
+        if ($days && !in_array($pin, $ids, true)) return;
         $automatic = array_intersect_key($automatic, array_flip($ids));
         // A retry can arrive after a newer point, or share its timestamp. Never count
         // a late upload as the only remaining recent point.
         uasort($automatic, static fn($a,$b) => $b['at'] <=> $a['at']
             ?: (($b['id'] === $fresh) <=> ($a['id'] === $fresh)));
         foreach (array_slice($automatic, $data['keep'], null, true) as $id=>$point) {
-            if ($id === $fresh || in_array($id, array_column($data['tasks'], 'id'), true)) continue;
+            if ($id === $pin || $id === $fresh || in_array($id, array_column($data['tasks'], 'id'), true)) continue;
             // Cloud authenticates the marker, provider and exact local digest before deletion.
             $cloud->run('delete', $id, $point['sha256'], true);
             unset($data['points'][$id]);
@@ -314,7 +357,9 @@ final class CloudQueue {
         }
         if ($action === 'download') {
             $copy = $this->download($provider, $store, $key, $open, $id, $digest, isset($local[$id]));
-            $data['points'][$id] = self::point($copy, $data['points'][$id]['automatic'] ?? false);
+            $owned = !empty($data['points'][$id]['uploaded_here'])
+                && hash_equals($data['points'][$id]['sha256'],$digest);
+            $data['points'][$id] = self::point($copy, $data['points'][$id]['automatic'] ?? false) + ['uploaded_here'=>$owned];
             return;
         }
         self::check(in_array($action, ['upload','resume'], true));
@@ -336,10 +381,10 @@ final class CloudQueue {
         self::check($result['state'] === 'verified');
         if (!$task['automatic']) $point['automatic'] = false;
         unset($data['partial'][$id]);
-        $data['points'][$id] = $point;
+        $data['points'][$id] = $point + ['uploaded_here'=>true];
         if ($point['automatic'] && $data['enabled'] && $data['keep'] > 0) {
             try {
-                $this->rotate($cloud, $data, $id);
+                $this->rotate($cloud, $data, $id, $provider);
             } catch (Throwable $e) {
                 // A rotation failure must not resubmit an already verified upload.
                 self::record($data, 'rotate', 'error', $id, self::reason($e));
@@ -412,8 +457,9 @@ final class CloudQueue {
                     }
                 }
                 if (!$task) {
+                    $trial = $this->trial($provider, $data, $store, $key);
                     $this->save($provider, $data);
-                    return 'idle';
+                    return $trial;
                 }
                 self::record($data, $task['action'], 'running', $task['id']);
                 $this->save($provider, $data);
