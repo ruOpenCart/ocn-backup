@@ -1,0 +1,7 @@
+# Bound the I/O of both comparison runs independently of the host disk.
+services:
+  shop:
+    mem_limit: 896m
+    memswap_limit: 896m
+    tmpfs:
+      - /srv:size=640m,mode=0755
