@@ -1,0 +1,10 @@
+services:
+  shop:
+    tmpfs:
+      - /var/www/vault:size=512m
+      - /var/www/autotrial:size=128m
+      - /var/www/rehearsal:size=128m
+  fresh:
+    tmpfs:
+      - /var/www/vault:size=512m
+      - /var/www/rehearsal:size=128m

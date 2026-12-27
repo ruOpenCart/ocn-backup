@@ -119,7 +119,8 @@ $enc = "$base/.vault-$id.enc";
 file_put_contents('/kit/receipt.json',json_encode([$id,$digest]));
 copy($enc, '/remote/clean.enc');
 file_put_contents("$keys/sftp.key",random_bytes(48));
-foreach (VaultStore::PROVIDERS as $provider) {
+$providers = ($argv[2] ?? '') === 'sftp' ? ['sftp'] : VaultStore::PROVIDERS;
+foreach ($providers as $provider) {
     $config = ['host'=>'test.invalid','directory'=>'store','region'=>'eu-central-1','bucket'=>'test-bucket',
         'host_sha256'=>base64_encode(random_bytes(32)),'user'=>'vault','password'=>bin2hex(random_bytes(24)),
         'max_bytes'=>1073741824,'interval_hours'=>24];
