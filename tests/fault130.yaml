@@ -1,0 +1,17 @@
+services:
+  db:
+    cpus: 1
+    mem_limit: 896m
+    memswap_limit: 896m
+    command: ["--innodb-buffer-pool-size=128M","--max-connections=30"]
+  shop:
+    image: ocn-php:8.4.29
+    tmpfs: !override
+      - /var/www/vault:size=288m,mode=0700,uid=33,gid=33
+    cpus: 1
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      OCN_FAULT130: isolated
+    volumes:
+      - ./screens/${FAULT130_PROJECT:?Set project directory}:/opt/backup:ro
