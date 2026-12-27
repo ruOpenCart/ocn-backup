@@ -27,7 +27,7 @@ trait FileIndex {
         }
     }
 
-    // A null value is an image removed since the parent snapshot.
+    // A null value is a selected file removed since the parent snapshot.
     public static function entries(string $dir, array $files, bool $includeRemoved = false): \Generator {
         if (!isset($files['index'])) {
             yield from $files['entries'];
@@ -112,7 +112,7 @@ trait FileIndex {
         $old = new \EmptyIterator();
         $parentHash = '';
         if ($parent !== '') {
-            self::check(isset($groups['images']));
+            self::check((bool)$groups);
             [$old, $parentHash] = $this->parent($parent, null, [$id=>true]);
         }
         $path = dirname($directory) . DIRECTORY_SEPARATOR . 'files.ndjson';
@@ -123,7 +123,7 @@ trait FileIndex {
             self::check(chmod($path,0600));
             foreach (self::merge($old, $this->live($groups,true)) as $name => [$previous, $actual]) {
                 if (!$actual) {
-                    if ($previous['group'] !== 'images') continue;
+                    if (!isset($groups[$previous['group']])) continue;
                     $entry = null;
                     $deleted++;
                 } else {
@@ -133,7 +133,7 @@ trait FileIndex {
                     $bytes += $entry['bytes'];
                     $groups[$group]['count']++;
                     $groups[$group]['bytes'] += $entry['bytes'];
-                    if ($group === 'images' && ($previous['sha256'] ?? '') === $entry['sha256']) {
+                    if ($previous !== null && !array_diff_assoc($entry, $previous)) {
                         $entry = $previous;
                     } else {
                         if ($data !== null) {
@@ -163,7 +163,7 @@ trait FileIndex {
         }
         $files = compact('count','bytes','groups','parent','deleted') + [
             'index'=>['format'=>1,'bytes'=>filesize($path),'sha256'=>hash_final($hash)],
-            'parent_sha256'=>$parentHash, 'stored_bytes'=>$stored
+            'incremental'=>'groups', 'parent_sha256'=>$parentHash, 'stored_bytes'=>$stored
         ];
         $this->pendingTree = [$id, $files, hash_final($tree)];
         return $files;
@@ -175,8 +175,9 @@ trait FileIndex {
             self::check(self::digest($path) === $files['index']['sha256'] && filesize($path) === $files['index']['bytes']);
             $tree = hash_init('sha256');
             foreach (['web'=>$this->root, 'storage'=>$this->storage] as $base=>$directory) {
-                foreach ($this->walk($directory, $base, $files['groups'], $frozen) as $name=>[$file, $group]) {
-                    $size = filesize($file);
+                foreach ($this->walk($directory, $base, $files['groups'], $frozen) as $name=>$item) {
+                    [$file, $group] = $item;
+                    $size = $item[2] ?? filesize($file);
                     $digest = hash_file('sha256', $file);
                     self::check(is_int($size) && is_string($digest));
                     self::addLeaf($tree, $name, ['group'=>$group,'bytes'=>$size,'sha256'=>$digest]);

@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 use OcnBackup\Files;
 
-require __DIR__ . '/../ocn_backup.ocmod/system/library/files.php';
+require (getenv('OCN_LARGE_TEST') === 'isolated' ? '/opt/backup' : __DIR__ . '/../ocn_backup.ocmod') . '/system/library/files.php';
 
 function expect(bool $ok): void {
     if (!$ok) {
@@ -90,11 +90,11 @@ try {
     reject(fn() => $service->unchanged($one,$a,false));
     unlink("$web/image/3.jpg");
     $b = $publish($two, $one);
-    expect($b['deleted'] === 1 && $b['stored_bytes'] === 9);
+    expect($b['deleted'] === 1 && $b['stored_bytes'] === 1);
     $records = iterator_to_array(Files::entries(realpath("$vault/$two"),$b,true));
     expect(array_key_exists('web/image/3.jpg',$records) && $records['web/image/3.jpg'] === null);
     $c = $publish($three, $two);
-    expect($c['stored_bytes'] === 8);
+    expect($c['stored_bytes'] === 0);
     $service->restore($one, $a, realpath("$base/first"));
     $service->restore($two, $b, realpath("$base/second"));
     expect(file_get_contents("$base/second/web/image/1.jpg") === 'x'
@@ -145,7 +145,7 @@ try {
     file_put_contents("$vault/$one/manifest.json", json_encode(['id'=>$one,'files'=>$legacy],JSON_THROW_ON_ERROR));
     $four = str_repeat('4',32);
     $d = $publish($four,$one);
-    expect($d['deleted'] === 1 && $d['stored_bytes'] === 9);
+    expect($d['deleted'] === 1 && $d['stored_bytes'] === 1);
     file_put_contents("$vault/$one/manifest.json",$manifest);
     echo "PASS NDJSON checksum, truncation, duplicate, order, legacy parent\n";
     if (DIRECTORY_SEPARATOR === '/') {

@@ -89,6 +89,22 @@ final class Files {
                 || ($base === 'web' && $name === 'install')) {
                 continue;
             }
+            // All writers are excluded while frozen. A single lstat covers type,
+            // links and size. Never infer the content hash from times or inode.
+            if ($frozen && PHP_OS_FAMILY === 'Linux') {
+                clearstatcache(false, $file);
+                $info = lstat($file);
+                self::check($info !== false);
+                $kind = $info['mode'] & 0170000;
+                self::check($kind !== 0120000);
+                if ($kind === 0040000) {
+                    yield from $this->walk($file, $path, $groups, true);
+                } elseif (isset($groups[$group = $this->group($path)])) {
+                    self::check($kind === 0100000 && $info['nlink'] === 1);
+                    yield $path => [$file, $group, $info['size']];
+                }
+                continue;
+            }
             if ($frozen) clearstatcache(false, $file);
             self::check(!is_link($file));
             if (is_dir($file)) {
@@ -150,6 +166,9 @@ final class Files {
             try {
                 self::check(fstat($out)['nlink'] === 1 && chmod($dest,0600));
                 while ($remaining > 0) {
+                    if ($remaining % 67108864 < 1048576 && disk_free_space(dirname($dest)) < $remaining + 16777216) {
+                        throw new RuntimeException('disk');
+                    }
                     $chunk = min(1048576,$remaining);
                     self::check(stream_copy_to_stream($in,$out,$chunk) === $chunk);
                     $remaining -= $chunk;
@@ -175,7 +194,7 @@ final class Files {
         self::check($expected === null || hash_equals($hash, $expected));
         $manifest = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
         unset($raw);
-        self::check($manifest['id'] === $id && isset($manifest['files']['groups']['images']));
+        self::check($manifest['id'] === $id && !empty($manifest['files']['groups']));
         $this->verifyChain($id, $manifest['files'], false, $seen);
         return [self::entries(dirname($file), $manifest['files']), $hash];
     }
@@ -189,14 +208,23 @@ final class Files {
         $this->verifyChain($id, $files, $staged, []);
     }
 
+    private string $checking = '';
+
+    public function checking(): string {
+        return $this->checking;
+    }
+
     private function verifyChain(string $id, array $files, bool $staged, array $seen): void {
+        $this->checking = $id;
         $directory = $this->directory($id, $staged);
         self::check(self::canonical($directory) && is_dir($directory));
         $previous = new \EmptyIterator();
+        $all = ($files['incremental'] ?? '') === 'groups';
         if ($files['parent'] !== '') {
-            self::check(isset($files['groups']['images']) && is_string($files['parent_sha256']));
+            self::check(($all || isset($files['groups']['images'])) && is_string($files['parent_sha256']));
             [$previous] = $this->parent($files['parent'], $files['parent_sha256'], $seen + [$id => true]);
         }
+        $this->checking = $id;
         $groups = array_fill_keys(array_keys($files['groups']), ['count' => 0, 'bytes' => 0]);
         self::check(!array_diff(array_keys($groups), self::GROUPS));
         $bytes = $stored = $objects = $count = $deleted = 0;
@@ -207,7 +235,7 @@ final class Files {
             self::validate($path);
             if (!$entry) {
                 self::check($old !== null);
-                if ($old['group'] === 'images') {
+                if ($all ? isset($groups[$old['group']]) : $old['group'] === 'images') {
                     if (isset($files['index'])) {
                         self::check($rows->key() === $path);
                     } else {
@@ -223,7 +251,7 @@ final class Files {
             $group = $this->group($path);
             self::check(isset($groups[$group]) && $group === $entry['group']);
             if ($entry['source'] !== $id) {
-                self::check($group === 'images' && $old === $entry);
+                self::check(($all || $group === 'images') && $old === $entry);
             } elseif (array_key_exists('offset',$entry)) {
                 self::check($entry['offset'] === $next);
                 $pack->read($directory,$entry);

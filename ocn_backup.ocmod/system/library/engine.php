@@ -136,8 +136,7 @@ final class Engine {
         $parent = $input['parent'] ?? '';
         if ($parent !== '') {
             $this->validateId($parent);
-            $this->requireTrue(in_array('images', $groups, true));
-            $this->requireTrue(isset($this->metadata($parent)['files']['groups']['images']));
+            $this->requireTrue((bool)array_intersect($groups, array_keys($this->metadata($parent)['files']['groups'] ?? [])));
         }
         $structure = (bool)($input['structure'] ?? true);
         $data = (bool)($input['data'] ?? true);
@@ -513,6 +512,79 @@ final class Engine {
                 $items[] = ['name'=>$name,'size'=>$entry[$kind==='tables'?'rows':'bytes']];
             }
             return ['items'=>$items,'more'=>false];
+        });
+    }
+
+    // Explicit, read-only operation. The status page must not re-hash a store.
+    public function chain(string $id): array {
+        $this->validateId($id);
+        return $this->locked(function () use ($id) {
+            $chain = $affected = [];
+            $expected = null;
+            $failed_id = $id;
+            $status = 'damaged';
+            $service = null;
+            try {
+                while ($failed_id !== '') {
+                    $this->validateId($failed_id);
+                    $this->requireTrue(count($chain) < 128 && !in_array($failed_id, $chain, true));
+                    $chain[] = $failed_id;
+                    $dir = "$this->vault/$failed_id";
+                    $status = 'unavailable';
+                    $this->requireTrue(is_readable($this->vault));
+                    $status = 'missing';
+                    $this->requireTrue(file_exists($dir) || is_link($dir));
+                    $status = 'damaged';
+                    $this->requireTrue(realpath($dir) === $dir && !is_link($dir) && is_dir($dir));
+                    $status = 'unavailable';
+                    $this->requireTrue(is_readable($dir));
+                    foreach (['manifest.json','data.sql'] as $file) {
+                        $status = 'damaged';
+                        $this->requireTrue(Snapshot::regularFile("$dir/$file"));
+                        $status = 'unavailable';
+                        $this->requireTrue(is_readable("$dir/$file"));
+                    }
+                    $status = 'damaged';
+                    $meta = $this->metadata($failed_id);
+                    $this->requireTrue($expected === null || hash_equals($expected, $meta['sha256']));
+                    $this->requireTrue(hash_file('sha256', "$dir/data.sql") === $meta['sql_sha256']);
+                    Snapshot::verifyExtras($dir, $meta);
+                    if ($id === $failed_id) $files = $meta['files'] ?? [];
+                    $next = $meta['files']['parent'] ?? '';
+                    if ($next === '') break;
+                    $this->validateId($next);
+                    $expected = $meta['files']['parent_sha256'];
+                    $this->requireTrue(is_string($expected));
+                    $failed_id = $next;
+                }
+                if ($files) {
+                    $service = $this->files();
+                    $service->verify($id, $files, false);
+                }
+                $status = 'ok';
+                $failed_id = '';
+            } catch (Throwable) {
+                $failed_id = $service?->checking() ?: $failed_id;
+                $children = [];
+                foreach (scandir($this->vault) ?: [] as $other) {
+                    if (!preg_match('/^[a-f0-9]{32}$/D', $other)) continue;
+                    try {
+                        $parent = $this->metadata($other)['files']['parent'] ?? '';
+                        if ($parent !== '') $children[$parent][] = $other;
+                    } catch (Throwable) {
+                        // Unreadable manifests cannot be used to infer dependencies.
+                    }
+                }
+                $affected = [$failed_id];
+                $seen = [$failed_id=>true];
+                for ($i=0; $i<count($affected); ++$i) {
+                    foreach ($children[$affected[$i]] ?? [] as $child) {
+                        if (!isset($seen[$child])) $affected[] = $child;
+                        $seen[$child] = true;
+                    }
+                }
+            }
+            return compact('status','failed_id','chain','affected');
         });
     }
 
