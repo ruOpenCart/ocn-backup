@@ -8,11 +8,19 @@ require $base.'/system/library/snapshot.php';
 function verifyPreview(bool $ok, string $label): void {
     if (!$ok) throw new RuntimeException($label);
 }
-$path = __DIR__.'/screens/'.(($argv[1] ?? '')==='--candidate' ? '1.3.0/' : '').'ocn_backup.ocmod.zip';
+$mode = $argv[1] ?? '';
+$path = match ($mode) {
+    '--release' => __DIR__.'/../ocn_backup.ocmod.zip',
+    '--candidate' => __DIR__.'/screens/1.3.0/ocn_backup.ocmod.zip',
+    '' => __DIR__.'/screens/ocn_backup.ocmod.zip',
+    default => throw new InvalidArgumentException('Unknown package selection')
+};
 $sha = hash_file('sha256',$path);
 verifyPreview(trim(file_get_contents("$path.sha256")) === "$sha  ocn_backup.ocmod.zip", 'Checksum');
 $market = __DIR__.'/screens/1.2.0/ocn_backup.ocmod.zip';
-verifyPreview(hash_file('sha256',$market) === 'f0a0304d147db0f9a34eb9b199c67c0309f416af027cd110ab9bbbbf50b48a84','Baseline 1.2.0 changed');
+if ($mode !== '--release') {
+    verifyPreview(hash_file('sha256',$market) === 'f0a0304d147db0f9a34eb9b199c67c0309f416af027cd110ab9bbbbf50b48a84','Baseline 1.2.0 changed');
+}
 $zip = new ZipArchive;
 verifyPreview($zip->open($path, ZipArchive::CHECKCONS)===true, 'Invalid archive');
 $expected = [];
@@ -35,5 +43,5 @@ foreach (['1.1.0','1.2.0-alpha.1','1.2.0-beta.1','1.2.0-rc.1','1.2.0','1.3.0-alp
     verifyPreview(!Snapshot::compatible($meta['version'],$from),'Downgrade accepted');
 }
 verifyPreview(!Snapshot::compatible('1.3.0-alpha.2',$meta['version']),'Future writer');
-printf("PASS %s %d files, SHA-256 %s, upgrade paths, baseline 1.2.0 intact\n",$meta['version'],$zip->numFiles,$sha);
+printf("PASS %s %d files, SHA-256 %s, upgrade paths and package contents verified\n",$meta['version'],$zip->numFiles,$sha);
 $zip->close();
