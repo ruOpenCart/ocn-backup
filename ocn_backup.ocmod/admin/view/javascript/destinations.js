@@ -1,0 +1,106 @@
+document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
+  const root = document.getElementById('bk-destinations');
+  if (!root) return;
+  const text = (r,e) => ru ? r : e;
+  const labels = {
+    ready:text('Готово','Ready'), changed:text('Адрес изменён. Подтвердите заново','Target changed. Confirm again'),
+    offline:text('Нет данных','No data'), pending:text('Нет пробы','Not tested'), none:'—',
+    failed:text('Ошибка','Failed'), passed:text('Восстановлено','Restored'),
+    connected:text('Соединение проверено','Connected'), transferred:text('Отправлено','Transferred'),
+    config:text('Проверьте профиль','Check profile'), unsupported:text('Нет поддержки PHP','PHP support missing'),
+    key:text('Проверьте ключи или профиль','Check keys or profile'), database:text('База данных','Database'),
+    busy:text('Занято','Busy'), verify:text('Проверка','Verification'), limit:text('Лимит','Limit'),
+    remote:text('Сервер','Server'), disk:text('Место на диске','Disk space'), quota:text('Квота','Quota'),
+    paused:text('Повтор через 5 минут','Retry in 5 minutes'), revoked:text('Нет доступа','Access denied')
+  };
+  const names = {s3:'S3',minio:'MinIO',webdav:'WebDAV',sftp:'SFTP'};
+  function add(parent,tag,value,classes) {
+    const element = document.createElement(tag);
+    if (value !== undefined) element.textContent = value;
+    if (classes) element.className = classes;
+    parent.append(element);
+    return element;
+  }
+  function button(parent,label,fn) {
+    const btn = add(parent,'button',label,'btn btn-sm btn-outline-primary');
+    btn.type = 'button';
+    btn.onclick = fn;
+    return btn;
+  }
+  const stamp = at => at ? new Date(at*1000).toISOString().slice(0,16).replace('T',' ')+' UTC' : '—';
+  const title = add(root,'div',undefined,'d-flex flex-wrap align-items-center gap-2 mb-2');
+  add(title,'h5',text('Внешние назначения','External destinations'),'me-auto mb-0');
+  button(title,text('Обновить','Refresh'),()=>request('status'));
+  add(root,'p',text('Новые полные копии и копии базы по расписанию отправляются в зашифрованном виде. Ручные копии не передаются. Проверка связи не заменяет пробное восстановление.',
+    'New scheduled database and full backups are sent encrypted. Manual copies stay local. A connection check is not a restore test.'));
+  const setup = add(root,'details',undefined,'mb-3');
+  add(setup,'summary',text('Настройка на сервере','Server setup'));
+  add(setup,'p',text('Создайте профили и ключи вне сайта. Сохраните независимую копию ключа. В каталоге модуля выполните первую команду один раз, вторую добавьте в cron каждые пять минут.',
+    'Create profiles and keys outside the web root. Keep a separate key backup. In the extension directory run the first command once, then schedule the second every five minutes.'));
+  for (const cmd of ['profiles','dispatch']) add(setup,'code','php system/backup.php vault '+cmd+' --tested','d-block text-break');
+  const alert = add(root,'div');
+  alert.setAttribute('role','status');
+  const panel = add(root,'div');
+  let busy = false;
+  function show(data) {
+    panel.replaceChildren();
+    add(panel,'p',text('Последний вызов обработчика','Last worker run')+' · '+stamp(data.worker),'text-body-secondary');
+    const grid = add(panel,'div',undefined,'row g-2 mb-3');
+    const choices = [];
+    for (const [name,label] of Object.entries(names)) {
+      const row = data.rows[name];
+      const card = add(add(grid,'div',undefined,'col-12 col-md-6'),'div',undefined,'border rounded p-3 h-100');
+      const toggle = add(card,'label',undefined,'d-flex align-items-center gap-2 fw-bold');
+      const input = add(toggle,'input',undefined,'form-check-input mt-0');
+      input.type = 'checkbox';
+      input.value = name;
+      input.checked = row.enabled;
+      input.disabled = !row.ready && !row.enabled;
+      toggle.append(label);
+      choices.push(input);
+      add(card,'div',labels[row.profile] || '—',row.ready && row.profile==='ready' ? 'text-success' : 'text-body-secondary');
+      add(card,'div',text('В очереди','Queued')+' · '+row.pending);
+      add(card,'div',[labels[row.state],labels[row.reason],row.at && stamp(row.at)].filter(Boolean).join(' · ') || '—',
+        row.state==='failed' ? 'text-danger' : 'text-body-secondary');
+      add(card,'div',text('Проба','Trial')+' · '+(labels[row.probe] || '—')+(row.probe_at?' · '+stamp(row.probe_at):''),'small mb-2');
+      button(card,row.check ? text('Проверка в очереди','Check queued') : text('Проверить связь','Check connection'),()=>{
+        if (window.confirm(text('Я проверил настройки на тестовом магазине и разрешаю обращение к хранилищу ','I tested the settings on a test store and allow a connection to ')+label+'?')) request('check',{provider:name,tested:'1'});
+      }).disabled = !row.ready || row.check;
+    }
+    const line = add(panel,'label',undefined,'d-flex flex-wrap align-items-center gap-2 mb-2');
+    line.append(text('Лимит отправки, КиБ/с (0 — без дополнительного лимита)','Upload cap, KiB/s (0 — no additional cap)'));
+    const rate = add(line,'input',undefined,'form-control form-control-sm w-auto');
+    Object.assign(rate,{type:'number',min:'0',max:'1048576',step:'1',value:String(data.rate)});
+    const save = button(panel,text('Сохранить назначения','Save destinations'),()=>{
+      if (!rate.value || !rate.checkValidity() || (+rate.value && +rate.value < 16)) {
+        alert.textContent = text('Введите 0 или от 16 до 1048576 КиБ/с.','Enter 0 or 16–1048576 KiB/s.');
+        return;
+      }
+      const enabled = choices.filter(c=>c.checked).map(c=>c.value);
+      const cancel = choices.some(c=>data.rows[c.value].pending && (!c.checked || data.rows[c.value].profile==='changed'));
+      if (!window.confirm(text('Я понимаю, что копии могут содержать персональные данные. Я проверил отправку на тестовом магазине и разрешаю передачу в выбранные хранилища.','I understand that backups may contain personal data. I tested delivery on a test store and authorise transfers to the selected destinations.'))) return;
+      if (cancel && !window.confirm(text('Остановить отправку в отключённые или изменённые хранилища? Ожидающие задания для них будут отменены. Сохраните независимую копию.','Cancel pending jobs for removed or changed destinations? Keep an independent backup.'))) return;
+      request('save',{providers:enabled.join(','),rate:rate.value,tested:'1',cancel:cancel?'1':'0'});
+    });
+    save.className = 'btn btn-primary btn-sm';
+  }
+  async function request(op,options={}) {
+    if (busy) return;
+    busy = true;
+    panel.inert = true;
+    alert.className = 'small mb-2';
+    alert.textContent = text('Загрузка…','Loading…');
+    try {
+      const result = await api('destinations',{op,...options});
+      show(result);
+      alert.textContent = op==='status' ? '' : op==='save' ? text('Сохранено','Saved') : text('Проверка в очереди','Check queued');
+    } catch {
+      alert.className = 'text-danger mb-2';
+      alert.textContent = text('Проверьте права, настройки и занятость обработчика.','Check permissions, configuration and worker status.');
+    } finally {
+      panel.inert = false;
+      busy = false;
+    }
+  }
+  request('status');
+},{once:true});

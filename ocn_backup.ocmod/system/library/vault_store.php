@@ -14,6 +14,7 @@ final class VaultStore {
     private string $base;
     private string $dir;
     private bool $s3;
+    private int $rate;
 
     private static function check(bool $ok, string $reason = 'config'): void {
         if (!$ok) throw new RuntimeException($reason);
@@ -22,6 +23,9 @@ final class VaultStore {
     public function __construct(public readonly string $provider, private array $config,
         private string $keys, private ?Closure $transport = null) {
         $c = $config;
+        $rate = $c['rate_kib'] ?? 0;
+        self::check(is_int($rate) && ($rate === 0 || ($rate >= 16 && $rate <= 1048576)));
+        $this->rate = $rate * 1024;
         self::check(in_array($provider, self::PROVIDERS, true)
             && is_string($c['host']) && filter_var($c['host'], FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)
             && preg_match('~^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$~D', $c['directory'])
@@ -75,6 +79,11 @@ final class VaultStore {
                 return strlen($data);
             }
         ];
+        if ($this->rate) {
+            $options[CURLOPT_MAX_RECV_SPEED_LARGE] = $this->rate;
+            $options[CURLOPT_MAX_SEND_SPEED_LARGE] = $this->rate;
+            $options[CURLOPT_TIMEOUT] += (int)ceil(2 * self::PART / $this->rate);
+        }
         if ($ssh) {
             $options += [
                 CURLOPT_SSH_AUTH_TYPES=>CURLSSH_AUTH_PUBLICKEY, CURLOPT_SSH_PRIVATE_KEYFILE=>$this->keys . '/sftp.key',

@@ -68,11 +68,72 @@ trait VaultRemote {
         }
     }
 
+    // Persist only encrypted bytes and an authenticated checkpoint. Resume
+    // requires the same authenticated receipt, key, destination and prefix.
+    private function download(array $meta, string $dest): array {
+        self::check(!is_link($dest) && !file_exists($dest), 'occupied');
+        $tmp = $dest . '.' . $this->provider . '.part';
+        $index = $tmp . '.json';
+        $binding = $this->store->target() . hash('sha256', json_encode($meta, JSON_THROW_ON_ERROR));
+        $context = hash_init('sha256', HASH_HMAC, $this->markerKey());
+        hash_update($context, $binding);
+        $offset = 0;
+        foreach ([$tmp, $index] as $path) {
+            if (is_link($path) || file_exists($path)) self::privateFile($path);
+        }
+        $keep = false;
+        $stream = null;
+        try {
+            if (is_file($index)) {
+                [$offset,$mac] = json_decode(self::read($index), true, 4, JSON_THROW_ON_ERROR);
+                self::check(is_int($offset) && $offset > 0 && $offset <= $meta['bytes']
+                    && ($offset === $meta['bytes'] || $offset % VaultStore::PART === 0) && is_file($tmp), 'verify');
+                $prefix = ControlFile::open($tmp, 'rb');
+                try {
+                    self::check(hash_update_stream($context, $prefix, $offset) === $offset
+                        && hash_equals(hash_final(hash_copy($context)), $mac), 'verify');
+                } finally {
+                    fclose($prefix);
+                }
+            }
+            $keep = $offset > 0;
+            self::space($this->dir, $meta['bytes'] * 2 - $offset);
+            $stream = ControlFile::open($tmp, 'c');
+            self::check(chmod($tmp, 0600) && ftruncate($stream, $offset) && fseek($stream, $offset) === 0, 'disk');
+            $resumed = $offset;
+            $skip = $offset;
+            foreach ($this->parts($meta) as $name=>$size) {
+                if ($skip) {
+                    $skip -= $size;
+                    continue;
+                }
+                $block = $this->store->get($name);
+                self::check(strlen($block) === $size, 'verify');
+                self::check(fwrite($stream, $block) === $size && fsync($stream), 'disk');
+                hash_update($context, $block);
+                $offset += $size;
+                self::save($index, json_encode([$offset,hash_final(hash_copy($context))], JSON_THROW_ON_ERROR), true);
+                $keep = true;
+            }
+            $keep = false;
+            self::check(hash_equals($meta['hash'], hash_file('sha256', $tmp)), 'verify');
+            $result = $this->inspect($tmp, $meta['id'], $meta['digest']);
+            self::check(link($tmp, $dest), 'occupied');
+            return ['state'=>'downloaded','resumed_bytes'=>$resumed,'bytes'=>$meta['bytes']] + $result;
+        } finally {
+            if (is_resource($stream)) fclose($stream);
+            if (!$keep) {
+                if (is_file($index)) unlink($index);
+                if (is_file($tmp)) unlink($tmp);
+            }
+        }
+    }
+
     private function receive(array $meta, string $action): array {
         $id = $meta['id'];
         $dest = $this->archive($id);
-        if ($action === 'download') self::check(!is_link($dest) && !file_exists($dest), 'occupied');
         self::check($meta['bytes'] <= $this->limit, 'limit');
+        if ($action === 'download') return $this->download($meta, $dest);
         self::space($this->dir, $meta['bytes'] * 2);
         $tmp = $dest . '.' . bin2hex(random_bytes(16));
         $stream = fopen($tmp, 'xb');
@@ -86,8 +147,7 @@ trait VaultRemote {
             self::check(fsync($stream) && hash_equals($meta['hash'], hash_file('sha256', $tmp)), 'verify');
             $probe = in_array($action, ['tick','probe'], true);
             $result = $this->inspect($tmp, $id, $meta['digest'], $probe);
-            if ($action === 'download') self::check(link($tmp, $dest), 'occupied');
-            return ['state'=>$probe ? 'passed' : ($action === 'download' ? 'downloaded' : 'verified'),
+            return ['state'=>$probe ? 'passed' : 'verified',
                 'bytes'=>$meta['bytes']] + $result;
         } finally {
             fclose($stream);

@@ -23,7 +23,7 @@ final class Vault {
     private int $limit;
     private VaultStore $store;
 
-    public function __construct(private ?Engine $engine, private ?Closure $transport = null) {
+    public function __construct(private ?Engine $engine, private ?Closure $transport = null, private bool $dispatch = false) {
         self::check(PHP_SAPI === 'cli' && DIRECTORY_SEPARATOR === '/' && extension_loaded('sodium'), 'unsupported');
         $root = (string)getenv('OCN_WEBROOT');
         self::check($root !== '' && is_dir($root) && realpath($root) === $root);
@@ -105,7 +105,7 @@ final class Vault {
     }
 
     private function archive(string $id): string {
-        return "$this->dir/.vault-$id.enc";
+        return $this->dispatch ? "$this->dir/.dispatch-$id.enc" : "$this->dir/.vault-$id.enc";
     }
 
     private function inspect(string $path, string $id, string $digest, bool $probe = false): array {
@@ -150,7 +150,28 @@ final class Vault {
             'busy','database','protected','occupied','confirmation','limit','verify'], true) ? $code : 'verify';
     }
 
-    public function run(string $action, string $provider = '', string $id = '', string $digest = '', bool $tested = false): array {
+    private function configuration(string $provider): array {
+        self::check(in_array($provider, VaultStore::PROVIDERS, true));
+        $c = json_decode(self::read("$this->keys/$provider.json"), true, 8, JSON_THROW_ON_ERROR);
+        self::check(is_int($c['interval_hours']) && $c['interval_hours'] >= 1 && $c['interval_hours'] <= 8760
+            && is_int($c['max_bytes']) && $c['max_bytes'] > 0 && $c['max_bytes'] <= VaultStore::PART * 100000000);
+        return $c;
+    }
+
+    public function profile(string $provider): string {
+        $c = $this->configuration($provider);
+        self::readKey("$this->keys/vault.key");
+        if (!$this->transport) {
+            self::check(function_exists('curl_init') && ($provider === 'sftp' || class_exists('DOMDocument'))
+                && (!in_array($provider, ['s3','minio'], true) || defined('CURLOPT_AWS_SIGV4'))
+                && ($provider !== 'sftp' || (defined('CURLOPT_SSH_HOST_PUBLIC_KEY_SHA256')
+                    && in_array('sftp', curl_version()['protocols'], true))), 'unsupported');
+        }
+        return (new VaultStore($provider, $c, $this->keys, $this->transport))->target();
+    }
+
+    public function run(string $action, string $provider = '', string $id = '', string $digest = '', bool $tested = false,
+            string $target = '', int $rate = 0): array {
         self::check(in_array($action, ['check','list','verify','verify-remote','status'], true) || $tested, 'confirmation');
         $lock = ControlFile::open($this->dir . '/.vault.lock', 'c');
         try {
@@ -174,12 +195,12 @@ final class Vault {
             }
             unset($this->store);
             try {
-                $c = json_decode(self::read("$this->keys/$provider.json"), true, 8, JSON_THROW_ON_ERROR);
+                $c = $this->configuration($provider);
                 $this->limit = $c['max_bytes'];
                 $hours = $c['interval_hours'];
-                self::check(is_int($hours) && $hours >= 1 && $hours <= 8760 && is_int($c['max_bytes'])
-                    && $this->limit > 0 && $this->limit <= VaultStore::PART * 100000000);
+                if ($rate && (empty($c['rate_kib']) || $rate < $c['rate_kib'])) $c['rate_kib'] = $rate;
                 $this->store = new VaultStore($provider, $c, $this->keys, $this->transport);
+                self::check($target === '' || hash_equals($target, $this->store->target()), 'config');
                 if (($state['target'] ?? '') !== $this->store->target()) {
                     $state = ['state'=>'pending','last'=>null,'next'=>0];
                 }

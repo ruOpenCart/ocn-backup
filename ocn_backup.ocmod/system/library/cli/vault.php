@@ -28,6 +28,14 @@ try {
     $action = array_shift($args);
     $tested = end($args) === '--tested';
     if ($tested) array_pop($args);
+    if (in_array($action, ['profiles','dispatch'], true)) {
+        if ($args || !$tested) throw new RuntimeException('confirmation');
+        require_once dirname(__DIR__) . '/destinations.php';
+        fwrite(STDERR, Notice::text(getenv('OCN_LANG') ?: 'ru') . PHP_EOL);
+        $summary = \OcnBackup\Destinations::worker($action);
+        echo json_encode($summary, JSON_THROW_ON_ERROR), PHP_EOL;
+        exit($summary['errors'] ? 1 : 0);
+    }
     $count = match ($action) {
         'keygen','restore-key'=>0,
         'check','list','probe','tick','status'=>1,
