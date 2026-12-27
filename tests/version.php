@@ -42,7 +42,7 @@ if ($argv[1] === 'setup') {
         expectVersion($case === 'extra' ? $zip->addFromString('system/extra.php','test') : $zip->deleteName('system/guard.php'),'Fixture edit');
         expectVersion($zip->close(),'Fixture save');
         try {
-            $stage->invoke($installer->newInstanceWithoutConstructor(),$bad,"/tmp/stage-$case",'ocn_backup','1.2.0','extension/ocn_backup/module/backup');
+            $stage->invoke($installer->newInstanceWithoutConstructor(),$bad,"/tmp/stage-$case",'ocn_backup','1.3.0-alpha.1','extension/ocn_backup/module/backup');
             throw new LogicException('Incomplete or unsupported release accepted');
         } catch (RuntimeException $e) {
             if ($e->getMessage() !== $expected) throw $e;
@@ -52,7 +52,7 @@ if ($argv[1] === 'setup') {
     echo "PASS local test release prepared\n";
     exit;
 }
-expectVersion($argv[1] === 'audit' && $meta['version'] === '1.2.0','Unexpected release');
+expectVersion($argv[1] === 'audit' && $meta['version'] === '1.3.0-alpha.1','Unexpected release');
 [$before,$point,$hash]=$read('/tmp/before-version.json');
 expectVersion($before === $state && $hash === hash_file('sha256',$point),'Settings, cron, permissions or snapshot changed');
 expectVersion(substr_count(file_get_contents('/tmp/release-requests'),'D') === 1,'Unexpected number of release downloads');

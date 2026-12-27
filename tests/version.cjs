@@ -58,7 +58,7 @@ async function info(browser,candidate=false) {
     phase='info '+lang;
     await open(lang);
     const text=await panel.innerText();
-    for (const value of ['OCN Backup','OCN Kit',candidate?'1.2.0':process.env.VERSION_FROM,'4.1.0.4','PHP','8.1']) assert.ok(text.includes(value),value);
+    for (const value of ['OCN Backup','OCN Kit',candidate?'1.3.0-alpha.1':process.env.VERSION_FROM,'4.1.0.4','PHP','8.1']) assert.ok(text.includes(value),value);
     const help=panel.locator('[data-component="kit"] [data-bs-toggle="tooltip"]');
     await help.hover();
     const tooltip=page.locator('.tooltip-inner');
@@ -95,7 +95,7 @@ async function info(browser,candidate=false) {
 }
 
 async function apply(browser) {
-  const fields={version:'1.2.0',tested:'1',ocn_risk_ack:'1'};
+  const fields={version:'1.3.0-alpha.1',tested:'1',ocn_risk_ack:'1'};
   const observer=await login(browser,'observer');
   phase='read only';
   await observer.open();
@@ -105,15 +105,15 @@ async function apply(browser) {
   phase='catalog';
   await open();
   const check=panel.locator('[data-ocn-version-check]');
-  const install=panel.locator('button[data-version="1.2.0"]');
+  const install=panel.locator('button[data-version="1.3.0-alpha.1"]');
   async function catalog() {
     const reply=page.waitForResponse(r=>r.url().includes('backup.release') && r.request().method()==='POST');
     await check.click();
     const data=await (await reply).json();
     if (data.error) console.error('Catalog error',data.error);
-    assert.match(data.summary,/Новая версия 1\.2\.0/);
+    assert.match(data.summary,/Новая версия 1\.3\.0-alpha\.1/);
     assert.equal(data.current,process.env.VERSION_FROM);
-    assert.ok(data.releases.find(item=>item.version==='1.2.0')?.can_update,data.releases[0]?.reason);
+    assert.ok(data.releases.find(item=>item.version==='1.3.0-alpha.1')?.can_update,data.releases[0]?.reason);
     await install.waitFor({state:'visible',timeout:4000});
   }
   await catalog();
@@ -138,7 +138,7 @@ async function apply(browser) {
   let prompt='';
   page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.dismiss();});
   await install.click();
-  assert.match(prompt,/1\.2\.0/);
+  assert.match(prompt,/1\.3\.0-alpha\.1/);
   assert.match(prompt,/независимую резервную копию/);
   assert.match(prompt,/тестовом магазине/);
   phase='apply';
@@ -147,19 +147,22 @@ async function apply(browser) {
   await install.click();
   const result=await (await response).json();
   if (result.error) console.error('Apply error',result.error);
-  assert.equal(result.version,'1.2.0');
-  await root.locator('.bk-head').filter({hasText:'1.2.0'}).waitFor({timeout:15000});
+  assert.equal(result.version,'1.3.0-alpha.1');
+  await root.locator('.bk-head').filter({hasText:'1.3.0-alpha.1'}).waitFor({timeout:15000});
   await page.click('#bk-tab-version');
   await shot('installed');
   phase='restore';
   const after=await api('status');
-  assert.deepEqual(after.schedule,before.schedule);
+  const {heartbeat,cron_state,nearest,stats,rules,report,report_at,report_count,...saved}=after.schedule;
+  assert.deepEqual(saved,before.schedule);
+  assert.deepEqual({heartbeat,cron_state,nearest,stats,rules,report,report_at,report_count},
+    {heartbeat:null,cron_state:'waiting',nearest:before.schedule.next,stats:[],rules:[],report:false,report_at:null,report_count:0});
   assert.deepEqual(after.copies,idle.copies);
   const trial=await api('restore',{id:old.id,digest:old.sha256});
   assert.equal(trial.restored,old.id);
   assert.equal(trial.files,old.files);
   await page.close();
-  console.log('PASS cancelled install, confirmed local '+process.env.VERSION_FROM+' to preview ZIP 1.2.0, old copies preserved and restored');
+  console.log('PASS cancelled install, confirmed local '+process.env.VERSION_FROM+' to preview ZIP 1.3.0-alpha.1, old copies preserved and restored');
 }
 
 (async()=>{
