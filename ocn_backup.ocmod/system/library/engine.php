@@ -12,11 +12,13 @@ require_once __DIR__ . '/catalog.php';
 require_once __DIR__ . '/control_file.php';
 require_once __DIR__ . '/files.php';
 require_once __DIR__ . '/retention.php';
+require_once __DIR__ . '/recycle.php';
 require_once __DIR__ . '/probe.php';
 require_once __DIR__ . '/backup_alert.php';
 
 final class Engine {
     use Retention;
+    use Recycle;
     use Probe;
 
     private const RESERVE = 16777216;
@@ -440,6 +442,8 @@ final class Engine {
             $this->requireTrue($published || rename($stage, $final));
             if (isset($job['automatic'])) {
                 $this->registerAutomatic($job);
+                require_once __DIR__ . '/destinations.php';
+                Destinations::enqueue($this->vault, $job);
             }
             $this->recordUsage();
             $job['bytes'] = $this->size($meta);
@@ -460,6 +464,7 @@ final class Engine {
             $target = "$this->vault/$id";
             $stage = "$this->vault/.$id";
             if ($import) {
+                $this->requireTrue(!isset($this->recycled()[$id]));
                 $this->requireTrue(!file_exists($target) && !is_link($target) && !file_exists($stage) && !is_link($stage));
             }
             try {
@@ -548,6 +553,9 @@ final class Engine {
 
     public function overview(): array {
         $state = $this->status();
+        $state['trash'] = array_values($this->recycled());
+        $state['holds'] = $this->holds();
+        $state['last_restore'] = $this->load('.last-restore.json');
         try {
             $state['usage'] = $this->usage($state['copies']);
             unset($state['usage']['samples']);
@@ -599,8 +607,10 @@ final class Engine {
         });
     }
 
-    public function delete(string $id): array {
-        return $this->action($id, 'delete', function () use ($id) {
+    public function delete(string $id, bool $toTrash = false): array {
+        return $this->action($id, $toTrash ? 'trash' : 'delete', function () use ($id, $toTrash) {
+            $this->requireTrue(!isset($this->holds()[$id]) && !$this->cloudPending($id), 'busy');
+            foreach ($this->recycled() as $item) $this->requireTrue($item['parent'] !== $id, 'busy');
             $index = $this->load('.automatic.json') ?? [];
             if (isset($index[$id])) {
                 $this->protectLast($id, $index);
@@ -620,7 +630,13 @@ final class Engine {
                     }
                 }
             }
-            $this->removePoint($id, $index);
+            if ($toTrash) {
+                $path = "$this->vault/.trash-$id";
+                $this->verifiedPoint($id, $index[$id] ?? null);
+                $this->requireTrue(!file_exists($path) && !is_link($path) && rename("$this->vault/$id", $path));
+            } else {
+                $this->removePoint($id, $index);
+            }
             $this->recordUsage();
             return ['deleted' => $id];
         });
@@ -649,6 +665,7 @@ final class Engine {
                 $this->files()->restore($id, $meta['files'], $target);
                 $result['files'] = $meta['files']['count'];
             }
+            $this->save('.last-restore.json', ['id'=>$id, 'at'=>time(), 'state'=>'passed', 'sha256'=>$digest]);
             return $result;
         });
     }

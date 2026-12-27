@@ -82,3 +82,23 @@ $worker->worker();
 $worker->worker();
 expectRule($sent === ['email','telegram'],'one delivery per channel');
 echo "PASS weekly report delivered once to email and Telegram fakes\n";
+
+// A held point must survive actual automatic rotation. Expire its lease only
+// inside this disposable fixture; the production API may only extend leases.
+$first = $db->scheduled('database', static function () {}, time() - 90000);
+$last = $db->scheduled('database', static function () {}, time());
+$hold = $db->protect($first['id'], $first['sha256'], 1);
+$points = $db->automatic('database');
+$rotated = $db->rotate($points, 1, 0);
+expectRule(in_array($first['id'], $rotated['kept'], true), 'hold ignored');
+$path = '/var/www/vault/.holds.json';
+file_put_contents($path, json_encode([$first['id']=>time()-1]));
+$rotated = $db->rotate($db->automatic('database'), 1, 0);
+expectRule($rotated['removed'] === [$first['id']], 'expired lease');
+try {
+    $db->delete($last['id'], true);
+    throw new LogicException('Deleted final automatic point');
+} catch (RuntimeException $e) {
+    expectRule($e->getMessage() === 'last', 'unexpected refusal');
+}
+echo "PASS rotation retained the protected point, expired lease, protected final automatic backup\n";

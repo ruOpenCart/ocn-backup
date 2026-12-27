@@ -94,6 +94,8 @@ trait Retention {
     }
 
     private function cloudPending(string $id): bool {
+        require_once __DIR__ . '/destinations.php';
+        if (Destinations::pending($this->vault, $id)) return true;
         if (!in_array(getenv('OCN_CLOUD_MODE'), ['live', 'mock'], true)) return false;
         require_once __DIR__ . '/cloud_queue.php';
         return (new CloudQueue($this))->pending($id);
@@ -175,7 +177,11 @@ trait Retention {
             // Later publications win ties. Keep the union of UTC dates and ISO weeks.
             $points = array_reverse($points, true);
             arsort($points, SORT_NUMERIC);
-            $days = $weeks = $keep = [];
+            $days = $weeks = [];
+            $keep = $this->holds();
+            foreach ($this->recycled() as $item) {
+                if ($item['parent']) $keep[$item['parent']] = true;
+            }
             if ($profile && ($tested = $this->lastTested($profile))) $keep[$tested] = true;
             foreach ($points as $id => $stamp) {
                 $day = gmdate('Y-m-d', $stamp);
