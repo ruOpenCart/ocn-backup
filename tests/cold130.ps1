@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $project='bkcold130'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $dc=@('compose','-p',$project,'-f','cold130.yaml')
 $version=(Get-Content "$PSScriptRoot/../ocn_backup.ocmod/install.json" -Raw|ConvertFrom-Json).version
-if ($version -notmatch '^1\.3\.0-beta\.\d+$') {throw 'Expected beta candidate'}
+if ($version -notmatch '^1\.3\.0-(?:beta|rc)\.\d+$') {throw 'Expected beta candidate'}
 $zip="$PSScriptRoot/screens/$version/ocn_backup.ocmod.zip"
 $hash=(Get-FileHash -LiteralPath $zip).Hash.ToLowerInvariant()
 if ((Get-Content "$zip.sha256" -Raw).Trim() -cne "$hash  ocn_backup.ocmod.zip") {throw 'Candidate checksum'}

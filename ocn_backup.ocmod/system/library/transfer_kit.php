@@ -140,6 +140,11 @@ Keep the snapshot, ID, manifest SHA-256, keys and credentials separate.
 Use an offline machine, a fresh database of the same version and private directories.
 Создайте пустые каталоги для путей исходного магазина. Не нужны действующие конфиги.
 Create empty placeholders for the old store layout. Live configuration is unnecessary.
+Не записывайте файлы в комплект. Задайте OCN_WORK как путь к отдельному пустому закрытому каталогу.
+Keep the kit read-only. Set OCN_WORK to a separate empty private working directory.
+  KIT="$PWD"
+  umask 077
+  cd "${OCN_WORK:?Set OCN_WORK}" || exit 1
   mkdir -m 700 -p layout/admin layout/system/storage vault target
   export OCN_WEBROOT="$PWD/layout" OCN_BACKUP_DIR="$PWD/vault" OCN_TRANSFER_DIR="$PWD/target"
 Укажите исходные OCN_DB_DATABASE, OCN_PREFIX и новые OCN_TRANSFER_HOST (localhost),
@@ -149,7 +154,7 @@ environment. Target grants only SELECT, INSERT, CREATE, UPDATE, DELETE, REFERENC
 Поместите полную точку с родителями в vault. Для зашифрованной копии сначала расшифруйте её.
 Place a complete point with parents in vault. For encrypted archives first use the separate
 vault key and vault open procedure. Verify archive instructions kept offline with the key.
-  php system/backup.php transfer wizard
+  php "$KIT/system/backup.php" transfer wizard
 Выберите move, введите ID, SHA-256, URL. Проверьте план перед APPLY. Не меняйте DNS автоматически.
 Choose move, enter ID, SHA-256 and URL. Review the plan before APPLY. No automatic DNS changes.
 Непроверенный код не запускайте. При сбое повторяйте только на новой пустой цели.
