@@ -11,7 +11,7 @@ final class TransferKit {
     private const REQUIRED = [
         'install.json', 'system/backup.php', 'system/recover.php', 'system/guard.php',
         'system/library/engine.php','system/library/kit/package.php','system/library/cli/transfer.php',
-        'system/library/transfer_kit.php','system/library/transfer_drill.php','system/library/cli/vault.php',
+        'system/library/transfer_kit.php','system/library/rescue_view.php','system/library/transfer_drill.php','system/library/cli/vault.php',
         'system/library/licenses/LICENSE','system/library/licenses/LICENSE.ru.txt','README.txt'
     ];
 
@@ -154,6 +154,11 @@ environment. Target grants only SELECT, INSERT, CREATE, UPDATE, DELETE, REFERENC
 Поместите полную точку с родителями в vault. Для зашифрованной копии сначала расшифруйте её.
 Place a complete point with parents in vault. For encrypted archives first use the separate
 vault key and vault open procedure. Verify archive instructions kept offline with the key.
+Графический мастер без запуска PHP магазина. Укажите OCN_RESCUE_ID и OCN_RESCUE_SHA256.
+Offline wizard without executing store PHP. Set OCN_RESCUE_ID and OCN_RESCUE_SHA256.
+  php "$KIT/system/recover.php" rescue
+Откройте http://127.0.0.1:8797/ и введите разовый ключ. Либо используйте CLI ниже.
+Open http://127.0.0.1:8797/ and enter the one-time key. Alternatively use the CLI below.
   php "$KIT/system/backup.php" transfer wizard
 Выберите move, введите ID, SHA-256, URL. Проверьте план перед APPLY. Не меняйте DNS автоматически.
 Choose move, enter ID, SHA-256 and URL. Review the plan before APPLY. No automatic DNS changes.

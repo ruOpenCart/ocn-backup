@@ -24,7 +24,8 @@ final class Transfer {
     }
 
     public function __construct() {
-        self::check(PHP_SAPI === 'cli' && DIRECTORY_SEPARATOR === '/', 'platform');
+        self::check((PHP_SAPI === 'cli' || (PHP_SAPI === 'cli-server' && defined('OCN_OFFLINE_TARGET')))
+            && DIRECTORY_SEPARATOR === '/', 'platform');
         $this->prefix = $prefix = (string)getenv('OCN_PREFIX');
         self::check((bool)preg_match('/^[A-Za-z0-9_]{1,32}$/D', $prefix), 'prefix');
         $this->vault = $vault = (string)getenv('OCN_BACKUP_DIR');
@@ -45,6 +46,21 @@ final class Transfer {
 
     public function run(array $request, bool $apply): array {
         return $this->locked(fn() => $this->execute($request, $apply));
+    }
+
+    public function catalog(string $id, string $digest, string $filter): array {
+        return $this->locked(function () use ($id, $digest, $filter) {
+            $source = new TransferSource($this->vault, $this->files, $this->prefix, $id, $digest, false);
+            $tables = $files = [];
+            foreach ($source->meta['tables'] as $name => $data) {
+                if (stripos($name, $filter) !== false && count($tables) < 100) $tables[$name] = $data['rows'];
+            }
+            foreach ($source->entries() as $path => $entry) {
+                if (stripos($path, $filter) !== false && count($files) < 100) $files[$path] = $entry['bytes'];
+            }
+            return compact('tables','files') + ['table_count'=>count($source->ranges),
+                'file_count'=>$source->meta['files']['count'] ?? 0,'profile'=>$source->meta['profile']];
+        });
     }
 
     public function drill(array $request): array {
@@ -178,6 +194,16 @@ final class Transfer {
         $plan['inherited_files'] = array_keys(array_filter($selected, static fn($item) => $item['source'] !== $source->id));
         if ($clone) $plan['clone'] = ['variant'=>$variant,'clean_base'=>$base->id,'source_files'=>false,'personal_data'=>false,
             'admin'=>'ocntest','network'=>'loopback_only','relations'=>['customer','order','order_product','address','product']];
+        if (!$full) {
+            $plan['add_tables'] = $plan['add_files'] = [];
+            foreach (array_intersect_key($source->ranges, array_flip($all)) as $name => $info) {
+                $plan['add_tables'][$name] = ['rows'=>$source->meta['tables'][$name]['rows'], 'sha256'=>$info['sha256']];
+            }
+            foreach ($selected as $path => $entry) {
+                $plan['add_files'][$path] = ['bytes'=>$entry['bytes'], 'sha256'=>$entry['sha256']];
+            }
+        }
+        if (defined('OCN_OFFLINE_TARGET')) $plan['offline'] = true;
         $confirm = hash('sha256', json_encode([$plan, $source->digest, $base->digest, $config['host'], $config['port'],
             $config['user'], fileinode($target), stat($target)['dev']], JSON_THROW_ON_ERROR));
         if (!$apply) return $plan + compact('confirm');
@@ -200,6 +226,13 @@ final class Transfer {
             .chr(96)."key".chr(96)." IN ('config_url','config_ssl') AND value REGEXP '^https?://'");
         $stmt->execute([$url]);
         Rehearsal::configure($target, $config);
+        if (defined('OCN_OFFLINE_TARGET')) {
+            self::check(!$clone && $db->query('SHOW TABLES')->num_rows === count($base->ranges)
+                && (int)$db->query("SELECT COUNT(*) FROM ".$prefix."order")->fetch_row()[0]
+                    === $source->meta['tables'][$prefix.'order']['rows'], 'postcheck');
+            return ['state'=>'prepared', 'tables'=>count($base->ranges), 'files'=>$base->meta['files']['count'],
+                'switched'=>false, 'executed'=>false];
+        }
         if ($clone) TransferSandbox::smoke($target, $url, $variant);
         else Rehearsal::smoke($target, $config, true);
         if ($clone) $db->query("DELETE FROM ".$prefix."session");

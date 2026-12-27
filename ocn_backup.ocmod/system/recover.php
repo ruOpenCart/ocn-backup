@@ -18,8 +18,14 @@ set_error_handler(static function (int $code, string $message, string $file, int
 define('OCN_RESCUE_LOCAL', true);
 const ADDRESS = '127.0.0.1:8797';
 
-function assist(string $vault): void {
-    $lock = Recovery::consoleLock($vault);
+function assist(string $vault, bool $rescue): void {
+    // Transfer takes the regular console lock itself during each authenticated operation.
+    if ($rescue) {
+        $lock = \OcnBackup\ControlFile::open("$vault/.offline.lock", 'c');
+        if (!flock($lock, LOCK_EX | LOCK_NB)) throw new RuntimeException('busy');
+    } else {
+        $lock = Recovery::consoleLock($vault);
+    }
     $key = bin2hex(random_bytes(24));
     $end = time() + 900;
     $dir = "$vault/.console-" . bin2hex(random_bytes(12));
@@ -30,6 +36,8 @@ function assist(string $vault): void {
     $child = null;
     try {
         $env = getenv();
+        $env['OCN_CONSOLE_KIND'] = $rescue ? 'rescue' : 'recovery';
+        unset($env['PHP_CLI_SERVER_WORKERS']);
         $env['OCN_CONSOLE'] = $dir;
         $env['OCN_EXPIRES'] = (string)$end;
         $child = proc_open([PHP_BINARY, '-d', 'auto_prepend_file=', '-d', 'display_errors=0',
@@ -112,6 +120,12 @@ function consolePage(string $vault): void {
         echo $lang === 'ru' ? 'Сеанс завершён.' : 'Session closed.';
         return;
     }
+    if (getenv('OCN_CONSOLE_KIND') === 'rescue') {
+        define('OCN_OFFLINE_TARGET', true);
+        require_once __DIR__.'/library/rescue_view.php';
+        \OcnBackup\RescueView::render($action, $lang, $csrf);
+        return;
+    }
     if (!in_array($action, ['rehearse','activate','rollback','recover','status'], true)) {
         http_response_code(403);
         return;
@@ -132,15 +146,21 @@ try {
     if (!$vault || realpath($vault) !== $vault || !is_dir($vault) || (fileperms($vault) & 0077)) {
         throw new RuntimeException('vault');
     }
-    if (PHP_SAPI === 'cli' && ($argv[1] ?? '') === 'serve') {
+    if (PHP_SAPI === 'cli' && in_array($argv[1] ?? '', ['serve','rescue'], true)) {
         if (class_exists(\OcnBackup\Writers::class, false)) {
             throw new RuntimeException('disable-prepend');
         }
         require_once __DIR__ . '/library/recovery.php';
-        assist($vault);
+        if ($argv[1] === 'rescue' && (!preg_match('/^[a-f0-9]{32}$/D', (string)getenv('OCN_RESCUE_ID'))
+            || !preg_match('/^[a-f0-9]{64}$/D', (string)getenv('OCN_RESCUE_SHA256')))) {
+            throw new RuntimeException('receipt');
+        }
+        assist($vault, $argv[1] === 'rescue');
         exit;
     }
-    require_once __DIR__ . '/guard.php';
+    if (PHP_SAPI !== 'cli-server' || getenv('OCN_CONSOLE_KIND') !== 'rescue') {
+        require_once __DIR__ . '/guard.php';
+    }
     require_once __DIR__ . '/library/recovery.php';
     if (PHP_SAPI === 'cli-server') {
         consolePage($vault);

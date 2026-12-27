@@ -1,0 +1,6 @@
+services:
+  test:
+    volumes:
+      - ./screens/rescue140:/capture
+      - ./rescue140.php:/rescue140.php:ro
+    command: ["sh", "-c", "tr -d '\r' </transfer.sh | sed 's@/transfer.php@/rescue140.php@' >/tmp/init && bash /tmp/init"]

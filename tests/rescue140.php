@@ -1,0 +1,62 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli' || getcwd() !== '/var/www/html' || is_dir('/sys/class/net/eth0')) exit(2);
+$fixture = file_get_contents('/transfer.php');
+$split = strpos($fixture, '$focused =');
+if (!$split) exit(3);
+file_put_contents('/tmp/seed.php',substr($fixture,0,$split));
+require '/tmp/seed.php';
+putenv('OCN_RESCUE_ID='.$first['id']);
+putenv('OCN_RESCUE_SHA256='.$first['sha256']);
+function page(array $post=[], int $status=200): string {
+    static $cookie='', $csrf='';
+    $opts = ['method'=>$post ? 'POST':'GET','header'=>"Cookie: $cookie\r\nContent-Type: application/x-www-form-urlencoded",
+        'content'=>$post ? http_build_query($post+['csrf'=>$csrf]):'','ignore_errors'=>true,'timeout'=>60];
+    $body=file_get_contents('http://127.0.0.1:8797/',false,stream_context_create(['http'=>$opts]));
+    verify(str_contains($http_response_header[0]," $status "), ($post['action'] ?? 'GET').' '.$http_response_header[0].' '.substr(strip_tags($body),-370));
+    foreach ($http_response_header as $line) if (preg_match('/Set-Cookie: ([^;]+)/i',$line,$m)) $cookie=$m[1];
+    if (preg_match('/name="csrf" value="([a-f0-9]+)"/',$body,$m)) $csrf=$m[1];
+    verify(!str_contains($body,'PRIVATE-CANARY') && !str_contains($body,getenv('OCN_TRANSFER_PASSWORD')), 'secret');
+    return $body;
+}
+function capture(string $name, string $body): void {
+    $body=preg_replace('/<input type="hidden"[^>]+>/', '', $body);
+    verify(!str_contains($body,'csrf') && !preg_match('/[0-9a-f]{48}/',$body),'capture');
+    file_put_contents('/capture/'.$name.'.html',$body);
+}
+foreach (['select','move'] as $mode) {
+    target('restore'.$mode);
+    $p=proc_open([PHP_BINARY,'/package/system/recover.php','rescue'],[['file','/dev/null','r'],['pipe','w'],['file','php://stderr','w']],$pipes);
+    try {
+        $key=trim(fgets($pipes[1]));
+        verify(strlen($key)===48,'login');
+        page();
+        page(['action'=>'login','key'=>'wrong'],403);
+        $body=page(['action'=>'login','key'=>$key]);
+        verify(str_contains($body,'Квитанция проверена'),'receipt');
+        capture('choose',$body);
+        verify(str_contains(page(['action'=>'search','filter'=>'oc_product','lang'=>'en']),'Receipt verified'), 'language');
+        page(['action'=>'preview','mode'=>'select','files'=>'web/../bad'],409);
+        page(['action'=>'preview','mode'=>'select','tables'=>'other_customer'],409);
+        $preview=['action'=>'preview','mode'=>$mode,'tables'=>'oc_product','files'=>'web/image/catalog/synthetic.png','url'=>'https://staging.example.test/'];
+        $review=page($preview);
+        verify(str_contains($review,'Цель свободна'),'target');
+        if ($mode==='move') capture('review',$review);
+        page(['action'=>'apply'],409);
+        page($preview);
+        $result=page(['action'=>'apply','tested'=>1]);
+        verify(str_contains($result,'Данные восстановлены'),'result');
+        verify(file_get_contents("/tmp/restore$mode/web/image/catalog/synthetic.png")==='image-bytes','file');
+        if ($mode==='move') {
+            verify(str_contains(file_get_contents('/tmp/restoremove/web/config.php'),'https://staging.example.test/'),'url');
+            verify($db->query('SELECT comment FROM restoremove.oc_order')->fetch_row()[0]==='PRIVATE-CANARY','orders');
+        } else verify($db->query('SHOW TABLES FROM restoreselect')->num_rows===1,'selection');
+        page(['action'=>'close']);
+        echo "PASS rescue wizard $mode, login, search, receipt, path, prefix, confirmation, target, data\n";
+    } finally {
+        fclose($pipes[1]);
+        usleep(500000);
+        if (proc_get_status($p)['running']) proc_terminate($p);
+        proc_close($p);
+    }
+}
