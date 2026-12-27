@@ -1,0 +1,12 @@
+services:
+  shop:
+    environment:
+      OCN_RULES_TEST: isolated
+      OCN_NOTIFY_EVENTS: report
+      OCN_NOTIFY_EMAIL: test@example.test
+      OCN_NOTIFY_TELEGRAM_CHAT: "23"
+      OCN_WEBROOT: /var/www/html
+    volumes:
+      - ../ocn_backup.ocmod:/opt/module:ro
+      - ./rules130.php:/rules130.php:ro
+      - ./screens/stock.tar:/core.tar:ro

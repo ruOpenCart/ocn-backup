@@ -10,7 +10,7 @@ require_once __DIR__ . '/backup_alert.php';
 
 /** Producers persist enumerated codes only. Delivery happens exclusively in the CLI worker. */
 final class Notify {
-    private const EVENTS = ['backup', 'schedule', 'cloud', 'history', 'probe'];
+    private const EVENTS = ['backup', 'schedule', 'cloud', 'history', 'probe', 'report'];
     private const CHANNELS = ['email', 'telegram'];
     private const MAX_PENDING = 128;
     private const MAX_HISTORY = 100;
@@ -113,9 +113,21 @@ final class Notify {
         }
     }
 
+    public function report(int $end, int $ok, int $bad, int $probes, int $bytes): int {
+        $summary = compact('end','ok','bad','probes','bytes');
+        self::check(min($summary) >= 0);
+        return $this->queue('report', 'report', '', null, $summary);
+    }
+
     // Never persist or log arbitrary exception messages, remote responses, ids, addresses or tokens.
     public function enqueue(string $action, string $reason, string $provider = '', ?string $testChannel = null): int {
+        self::check($action !== 'report');
+        return $this->queue($action, $reason, $provider, $testChannel, null);
+    }
+
+    private function queue(string $action, string $reason, string $provider, ?string $testChannel, ?array $summary): int {
         $category = match ($action) {
+            'report' => 'report',
             'create' => 'backup', 'schedule', 'history', 'probe' => $action,
             'upload','resume','download','rotate','list' => 'cloud',
             'test' => 'test',
@@ -126,7 +138,7 @@ final class Notify {
         } elseif (!in_array($category, $this->categories, true)) {
             return 0;
         }
-        if (!in_array($reason, ['disk','database','verify','revoked','quota','paused','key','busy','missed','late','rotation'], true)) $reason = 'error';
+        if (!$summary && !in_array($reason, ['disk','database','verify','revoked','quota','paused','key','busy','missed','late','rotation'], true)) $reason = 'error';
         if (!in_array($provider, ['yandex','google','dropbox','s3','minio','webdav','sftp'], true)) $provider = '';
         $now = $this->now();
         $count = 0;
@@ -139,9 +151,11 @@ final class Notify {
             }
             if ($to === '') continue;
             $target = hash('sha256', $to);
-            $key = hash('sha256', implode('|', [$channel, $target, $action, $reason, $provider]));
+            $key = hash('sha256', implode('|', [$channel, $target, $action, $reason, $provider])
+                . ($summary ? '|'.gmdate('o-W', $summary['end']) : ''));
             $item = compact('channel','target','category','action','reason','provider','key')
                 + ['attempt'=>0,'due'=>$now,'at'=>$now,'state'=>'queued','ru'=>$this->ru];
+            if ($summary) $item['totals'] = $summary;
             $count += $this->change(static function (array &$data) use ($item, $now, $key) {
                 if (isset($data['pending'][$key])) return 0;
                 foreach ($data['history'] as $entry) {
@@ -158,6 +172,14 @@ final class Notify {
     private static function message(array $item): array {
         $ru = $item['ru'];
         $title = 'OCN Backup';
+        if ($item['category'] === 'report') {
+            $n = $item['totals'];
+            $date = gmdate('Y-m-d H:i', (int)$n['end']).' UTC';
+            $format = $ru
+                ? 'За 7 дней по %s. Успешных задач — %d. Ошибок — %d. Пробных восстановлений — %d. Объём копий — %.2f МиБ.'
+                : '7 days ending %s. Successful jobs — %d. Failures — %d. Successful trials — %d. Backup size — %.2f MiB.';
+            return [$title, sprintf($format, $date, $n['ok'], $n['bad'], $n['probes'], $n['bytes']/1048576)];
+        }
         $body = match ($item['category']) {
             'test' => $ru ? 'Проверка доставки уведомлений.' : 'Notification delivery test.',
             'history' => $ru ? 'Не удалось сохранить историю кода.' : 'Automatic code snapshot failed.',

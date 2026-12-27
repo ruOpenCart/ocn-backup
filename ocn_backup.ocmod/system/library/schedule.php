@@ -8,7 +8,13 @@ use Throwable;
 
 require_once __DIR__ . '/runtime.php';
 
+require_once __DIR__ . '/schedule_rules.php';
+
 final class Schedule {
+    use ScheduleRules;
+    private const RULE_FIELDS = ['profile','period','day','time','enabled'];
+    private const MAIN_FIELDS = ['profile','time','daily','weekly','probe_days'];
+
     private string $path;
 
     public function __construct(private Engine $engine, private ?\Closure $notify = null) {
@@ -24,7 +30,8 @@ final class Schedule {
             'enabled' => false, 'time' => '03:00', 'profile' => 'database', 'daily' => 7, 'weekly' => 4,
             'next' => null, 'last' => null, 'kept' => 0, 'removed' => 0, 'alerts' => []
         ];
-        return $data + ['probe_days'=>0, 'probe'=>null];
+        return $data + ['probe_days'=>0, 'probe'=>null, 'rules'=>[], 'heartbeat'=>null,
+            'report'=>false, 'report_at'=>null, 'report_count'=>0, 'stats'=>[]];
     }
 
     private function save(array $data): void {
@@ -59,8 +66,9 @@ final class Schedule {
                 throw new RuntimeException('busy');
             }
             $data = $this->read();
+            $before = $data;
             $work($data);
-            $this->save($data);
+            if ($data !== $before) $this->save($data);
             return $data;
         } finally {
             fclose($file);
@@ -71,7 +79,7 @@ final class Schedule {
         $now ??= time();
         return $this->locked(function (array &$data) use ($input, $now, $canRestore) {
             // Keep the existing rehearsal policy under the same lock as the edit.
-            if (!$canRestore && (array_key_exists('probe_days', $input) || ($data['probe_days']
+            if (!$canRestore && (array_key_exists('probe_days', $input) || (($data['probe_days'] || $data['rules'] || $data['report'])
                 && (($input['profile'] ?? '') !== $data['profile'] || ($input['enabled'] ?? '') !== ($data['enabled'] ? '1' : '0'))))) {
                 throw new RuntimeException('permission');
             }
@@ -89,9 +97,14 @@ final class Schedule {
                 || !$daily || $daily < 1 || $daily > 31 || $weekly === false || $weekly < 0 || $weekly > 12) {
                 throw new RuntimeException('schedule');
             }
-            if ($enabled && $profile === 'full' && (!class_exists(Writers::class, false)
-                || !Writers::active(getenv('OCN_BACKUP_DIR')))) {
-                throw new RuntimeException('guard');
+            self::checkGuard($enabled, $profile, $data['rules']);
+            if ($enabled !== $data['enabled']) {
+                $data['heartbeat'] = null;
+                foreach ($data['rules'] as &$row) {
+                    $row['next'] = $enabled && $row['enabled'] ? self::dueAfter($row, $now) : null;
+                    unset($row['busy'], $row['running']);
+                }
+                unset($row);
             }
             if (!$enabled || !$data['enabled'] || $time !== $data['time'] || $profile !== $data['profile']) {
                 $due = strtotime(gmdate('Y-m-d', $now) . ' ' . $time . ' UTC');
@@ -118,9 +131,17 @@ final class Schedule {
     public function status(?int $now = null): array {
         $now ??= time();
         $data = $this->read();
-        if ($data['enabled'] && $now >= $data['next'] + 300 && !isset($data['busy'])) {
-            array_unshift($data['alerts'], ['code' => 'late', 'at' => $data['next'],
-                'count' => 1 + intdiv($now - $data['next'], 86400)]);
+        $data['nearest'] = self::nearest($data);
+        $data['cron_state'] = match (true) {
+            !$data['enabled'] => 'off',
+            $now >= $data['nearest'] + 300 => 'late',
+            $data['heartbeat'] === null => 'waiting',
+            $data['heartbeat'] + 300 <= $now => 'late',
+            default => 'ok'
+        };
+        if ($data['enabled'] && $now >= $data['nearest'] + 300 && !isset($data['busy'])) {
+            array_unshift($data['alerts'], ['code' => 'late', 'at' => $data['nearest'],
+                'count' => $data['nearest'] === $data['next'] ? 1 + intdiv($now - $data['next'], 86400) : 1]);
         }
         return $data;
     }
@@ -139,31 +160,42 @@ final class Schedule {
         }
     }
 
-    // One outstanding slot. Never label today's data as a copy of a missed day.
+    // The oldest due slot runs first. One captured point at most per tick.
     public function tick(?int $now = null): array {
         $now ??= time();
         $state = $this->read();
-        if (!$state['enabled'] || $state['next'] > $now) {
-            return $state;
-        }
+        if (!$state['enabled']) return $state;
         return $this->locked(function (array &$data) use ($now) {
-            if (!$data['enabled'] || $data['next'] > $now) {
-                return;
+            if (!$data['enabled']) return;
+            if (!$data['heartbeat'] || $data['heartbeat'] + 60 <= $now || $now < $data['heartbeat']) {
+                $data['heartbeat'] = $now;
             }
-            $profile = $data['profile'];
-            $stamp = $data['running'] ?? $now;
+            $this->weeklyReport($data, $now);
+            $due = self::nearest($data);
+            if ($due > $now) return;
+            if ($data['next'] === $due) {
+                $slot =& $data;
+            } else {
+                foreach ($data['rules'] as $i=>$row) {
+                    if ($row['next'] === $due && $row['enabled']) {
+                        $slot =& $data['rules'][$i];
+                        break;
+                    }
+                }
+            }
+            $profile = $slot['profile'];
+            $stamp = $slot['running'] ?? $now;
+            $startedAt = hrtime(true);
             try {
-                $job = $this->engine->scheduled($profile, function (string $id) use (&$data, $stamp) {
-                    $data['running'] = $stamp;
+                $job = $this->engine->scheduled($profile, function (string $id) use (&$data, &$slot, $stamp) {
+                    $slot['running'] = $stamp;
                     $this->save($data);
                 }, $stamp);
-                if ($job['state'] !== 'done') {
-                    throw new RuntimeException('failed');
-                }
+                if ($job['state'] !== 'done') throw new RuntimeException('failed');
             } catch (Throwable $e) {
                 if ($e->getMessage() === 'busy') {
-                    if (!isset($data['busy'])) {
-                        $data['busy'] = true;
+                    if (!isset($slot['busy'])) {
+                        $slot['busy'] = true;
                         $this->alert($data, 'busy', $now);
                     }
                     return;
@@ -171,40 +203,56 @@ final class Schedule {
                 $job = null;
                 $this->alert($data, 'failed', $now);
             }
-            $missed = intdiv($now - $data['next'], 86400);
-            if ($missed) {
-                $this->alert($data, 'missed', $now, $missed);
-            } elseif ($now - $data['next'] >= 300) {
-                $this->alert($data, 'late', $now);
-            }
-            $data['next'] += ($missed + 1) * 86400;
-            unset($data['running'], $data['busy']);
-            $data['removed'] = 0;
+
+            $elapsed = intdiv(hrtime(true) - $startedAt, 1000000);
+            $data['stats'][] = ['profile'=>$profile, 'at'=>$stamp, 'state'=>$job ? 'done' : 'failed',
+                'bytes'=>$job ? $this->pointBytes($job) : null, 'backup_ms'=>$elapsed, 'restore_ms'=>null];
+            $data['stats'] = array_slice($data['stats'], -128);
+            $index = array_key_last($data['stats']);
+            $missed = match ($slot['period'] ?? 'day') {
+                'day' => intdiv($now - $due, 86400),
+                'week' => intdiv($now - $due, 604800),
+                'month' => max(0, ((int)gmdate('Y',$now) - (int)gmdate('Y',$due)) * 12
+                    + (int)gmdate('n',$now) - (int)gmdate('n',$due)
+                    - (gmdate('Y-m', self::dueAfter($slot,$now)) === gmdate('Y-m',$now) ? 1 : 0))
+            };
+            if ($missed) $this->alert($data, 'missed', $now, $missed);
+            elseif ($now - $due >= 300) $this->alert($data, 'late', $now);
+            $slot['next'] = isset($slot['period']) ? self::dueAfter($slot, $now) : $due + ($missed + 1) * 86400;
+            unset($slot['running'], $slot['busy']);
+            $slot['removed'] = 0;
             if ($job) {
-                $data['last'] = $stamp;
-                $data['kept'] = count($this->engine->automatic($profile));
-                $previous = $data['probe'];
+                $slot['last'] = $stamp;
+                $slot['kept'] = count($this->engine->automatic($profile));
+                $previous = ($data['probe']['profile'] ?? $data['profile']) === $profile
+                    ? $data['probe'] : ($data['probes'][$profile] ?? null);
                 if ($data['probe_days'] && (($previous['state'] ?? '') !== 'passed'
                     || $now >= $previous['at'] + $data['probe_days'] * 86400)) {
-                    $data['probe'] = ['state'=>'running', 'at'=>$now, 'id'=>$job['id']];
+                    $data['probe'] = ['state'=>'running', 'at'=>$now,'id'=>$job['id'],'profile'=>$profile];
+                    $data['probes'][$profile] = $data['probe'];
                     $this->save($data);
+                    $trialAt = hrtime(true);
                     try {
                         $details = $this->engine->rehearse($job);
-                        $data['probe'] = ['state'=>'passed','at'=>$now] + $details;
+                        $data['probe'] = ['state'=>'passed','at'=>$now,'profile'=>$profile] + $details;
                         $data['pinned'][$profile] = $job['id'];
-                        $this->save($data);
                     } catch (Throwable) {
                         $data['probe']['state'] = 'failed';
+                        $data['stats'][$index]['state'] = 'probe_failed';
                         $this->alert($data, 'probe', $now);
-                        return;
+                    } finally {
+                        $data['stats'][$index]['restore_ms'] = intdiv(hrtime(true) - $trialAt, 1000000);
+                        $data['probes'][$profile] = $data['probe'];
+                        $this->save($data);
                     }
+                    if ($data['probe']['state'] !== 'passed') return;
                 }
                 try {
                     $points = $this->engine->automatic($profile);
-                    $data['kept'] = count($points);
+                    $slot['kept'] = count($points);
                     $result = $this->engine->rotate($points, $data['daily'], $data['weekly']);
-                    $data['kept'] = count($result['kept']);
-                    $data['removed'] = count($result['removed']);
+                    $slot['kept'] = count($result['kept']);
+                    $slot['removed'] = count($result['removed']);
                 } catch (Throwable) {
                     $this->alert($data, 'rotation', $now);
                 }
