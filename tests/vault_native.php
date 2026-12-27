@@ -5,6 +5,8 @@ use OcnBackup\{Vault, VaultStore};
 
 if (PHP_SAPI !== 'cli' || !isset($engine) || getenv('OCN_CLOUD_MODE') !== 'mock'
     || !is_file('/clientkey/host.pub') || !is_file('/tls/rustfs_cert.pem') || !getenv('TEST_S3_SECRET')) exit(1);
+$beta = getenv('VAULT_BETA') === '1';
+$server = $beta ? 'MinIO' : 'RustFS';
 $host = explode(' ',file_get_contents('/clientkey/host.pub'));
 $pin = base64_encode(hash('sha256',base64_decode($host[1],true),true));
 copy('/clientkey/sftp.key', "$keys/sftp.key");
@@ -29,13 +31,22 @@ foreach (['s3','minio'] as $provider) {
     $config = ['directory'=>$provider]+$ops+$s3;
     checkVault(!(new VaultStore($provider,$config,$keys))->inventory(),'Initial S3 inventory');
     refuseVault(fn()=>(new VaultStore($provider,['password'=>bin2hex(random_bytes(16))]+$config,$keys))->inventory(),'revoked');
-    echo "PASS RustFS $provider correct SigV4 accepted, incorrect signing key rejected\n";
+    echo "PASS $server $provider correct SigV4 accepted, incorrect signing key rejected\n";
 }
 [$old,$oldDigest] = snapshotVault($engine, 'database');
+if ($beta) {
+    $dav = $ops + ['host'=>'dav','user'=>'vault','password'=>getenv('TEST_S3_SECRET')];
+    checkVault(!(new VaultStore('webdav',$dav,$keys))->inventory(),'Initial WebDAV inventory');
+    refuseVault(fn()=>(new VaultStore('webdav',['password'=>bin2hex(random_bytes(16))]+$dav,$keys))->inventory(),'revoked');
+    $db->query("CREATE TABLE oc_transport_test (id INT PRIMARY KEY, payload LONGBLOB) ENGINE=InnoDB");
+    for ($i=0; $i<24; ++$i) $db->query("INSERT INTO oc_transport_test VALUES ($i,REPEAT('x',160000))");
+    echo "PASS WebDAV authenticated HTTPS and refused bad credentials\n";
+}
 sleep(1);
 [$id,$digest] = snapshotVault($engine, 'database');
-foreach (['sftp','s3','minio'] as $provider) {
-    $config = $provider === 'sftp' ? $ssh : ['directory'=>$provider]+$ops+$s3;
+$providers = $beta ? ['sftp','webdav','minio'] : ['sftp','s3','minio'];
+foreach ($providers as $provider) {
+    $config = match ($provider) { 'sftp'=>$ssh, 'webdav'=>$dav, default=>['directory'=>$provider]+$ops+$s3 };
     file_put_contents("$keys/$provider.json",json_encode($config, JSON_THROW_ON_ERROR));
     $store = new VaultStore($provider,$config,$keys);
     $vault = new Vault($engine);
@@ -58,13 +69,33 @@ foreach (['sftp','s3','minio'] as $provider) {
         checkVault(!$store->inventory(), 'Staging visible');
     }
     $run('upload',$old,$oldDigest);
+    if ($beta) {
+        $key = "ocn-$id-00000000.bin";
+        if ($provider === 'webdav') {
+            touch('/fault/quota');
+            try {
+                refuseVault(fn()=>$run('upload',$id,$digest),'quota');
+            } finally {
+                unlink('/fault/quota');
+            }
+            checkVault(isset($store->inventory()[$key]), 'Quota should interrupt after one part');
+            echo "PASS WebDAV HTTP 507 after first part\n";
+        } else {
+            $store->put($key, file_get_contents("$base/.vault-$id.enc",false,null,0,VaultStore::PART));
+        }
+        checkVault(array_column($run('list'),'id') === [$old],'Uncommitted point visible');
+    }
     $run('upload',$id,$digest);
     $run('upload',$id,$digest);
     checkVault(count($run('list'))===2,'Real list');
     $path = "$base/.vault-$id.enc";
     $hash = hash_file('sha256',$path);
     unlink($path);
-    $run('download',$id,$digest);
+    if ($beta) {
+        require __DIR__.'/vault_interrupt.php';
+    } else {
+        $run('download',$id,$digest);
+    }
     checkVault(hash_file('sha256',$path)===$hash,'Download digest');
     $probe = $run('tick');
     checkVault($probe['state'] === 'passed' && $probe['last'] === $id && $probe['tables'] >= 159 && $probe['rows'] > 100,'Real trial');

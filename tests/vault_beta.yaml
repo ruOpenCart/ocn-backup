@@ -1,0 +1,63 @@
+services:
+  shop:
+    environment:
+      VAULT_BETA: "1"
+    volumes:
+      - fault:/fault
+  object: !override
+    image: chainguard/minio@sha256:5c811a8c8f15acb94880f795e5544b76ef25f83f091327d13be73709b016cf4f
+    user: "1001:1001"
+    command: ["server","--certs-dir","/certs","/data"]
+    environment:
+      MINIO_ROOT_USER: vaulttest
+      MINIO_ROOT_PASSWORD: ${TEST_S3_SECRET:?Random test key required}
+      MINIO_BROWSER: "off"
+      HOME: /tmp
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /data:uid=1001,gid=1001,mode=0700
+    volumes:
+      - tls:/certs:ro
+  dav:
+    image: ocn-php:${VAULT_PHP}
+    volumes:
+      - tls:/certs:ro
+      - fault:/fault:ro
+    environment:
+      TEST_S3_SECRET: ${TEST_S3_SECRET:?Random test key required}
+    command:
+      - bash
+      - -ec
+      - |
+        a2enmod dav_fs ssl rewrite
+        install -d -o www-data -g www-data /var/www/html/store /var/lib/dav
+        printf '%s\n' "$$TEST_S3_SECRET" | htpasswd -ciB /etc/apache2/users vault
+        cat >/etc/apache2/sites-enabled/vault.conf <<'EOF'
+        DavLockDB /var/lib/dav/lock
+        <VirtualHost *:443>
+          SSLEngine on
+          SSLCertificateFile /certs/public.crt
+          SSLCertificateKeyFile /certs/private.key
+          DocumentRoot /var/www/html
+          RewriteEngine on
+          RewriteCond /fault/quota -f
+          RewriteCond %{REQUEST_METHOD} ^PUT$
+          RewriteRule -00000001\.bin$ - [R=507,L]
+          <Directory /var/www/html/store>
+            Dav On
+            AllowOverride None
+            AuthType Basic
+            AuthName OCN
+            AuthUserFile /etc/apache2/users
+            Require valid-user
+          </Directory>
+        </VirtualHost>
+        EOF
+        exec apache2-foreground
+    healthcheck:
+      test: ["CMD", "php","-r", "exit((int)!@fsockopen('127.0.0.1',443));"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+volumes:
+  fault:

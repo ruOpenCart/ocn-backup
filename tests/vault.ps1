@@ -1,4 +1,9 @@
-param([ValidateSet('8.1.34','8.2.37','8.4.29')][string]$PhpVersion='8.1.34',[switch]$HttpsOnly,[switch]$Native)
+param([ValidateSet('8.1.34','8.2.37','8.4.29')][string]$PhpVersion='8.1.34',[switch]$HttpsOnly,[switch]$Native,[switch]$BetaServers)
+if ($BetaServers) {
+    $Native=$true
+    if (!$PSBoundParameters.ContainsKey('PhpVersion')) { $PhpVersion='8.4.29' }
+    if ($PhpVersion -eq '8.1.34') { throw 'Native SFTP and SigV4 require PHP 8.2+' }
+}
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:TEST_PASSWORD=[guid]::NewGuid().ToString('N').Substring(0,16)
@@ -8,6 +13,7 @@ $p='bkvault'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $dc=@('compose','-p',$p,'-f','shop.yaml','-f','cloud.yaml','-f','vault.yaml')
 if ($Native) {
     $dc+=@('-f','vault_native.yaml')
+    if ($BetaServers) { $dc+=@('-f','vault_beta.yaml') }
     $env:TEST_S3_SECRET=[guid]::NewGuid().ToString('N')
 }
 function Invoke-VaultCompose {
@@ -19,10 +25,17 @@ try {
     Invoke-VaultCompose up -d --pull never --wait shop
     Invoke-VaultCompose exec -T shop install -d -m 0700 -o www-data -g www-data /remote /kit /small /var/www/secrets /var/www/vkeys /var/www/autotrial
     if ($Native) {
-        Invoke-VaultCompose exec -T shop openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -batch -days 1 -subj /CN=object -addext subjectAltName=DNS:object -keyout /tls/rustfs_key.pem -out /tls/rustfs_cert.pem
+        Invoke-VaultCompose exec -T shop openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -batch -days 1 -subj /CN=object -addext 'subjectAltName=DNS:object,DNS:dav' -keyout /tls/rustfs_key.pem -out /tls/rustfs_cert.pem
         Invoke-VaultCompose exec -T shop chown 10001:10001 /tls/rustfs_key.pem
         Invoke-VaultCompose exec -T shop sh -ec 'echo "curl.cainfo=/tls/rustfs_cert.pem" > /usr/local/etc/php/conf.d/vault-ca.ini'
-        Invoke-VaultCompose up -d --pull never --wait object openssh
+        if ($BetaServers) {
+            Invoke-VaultCompose exec -T shop sh -ec 'chown 33:33 /fault; cp /tls/rustfs_cert.pem /tls/public.crt; install -o 1001 -g 1001 -m 600 /tls/rustfs_key.pem /tls/private.key'
+            Invoke-VaultCompose up -d --pull never --wait object openssh dav
+            Invoke-VaultCompose exec -T object minio --version
+            Invoke-VaultCompose exec -T shop php -r 'for ($i=0;$i<60;$i++) { if (@fsockopen("object",9000)) exit; sleep(1); } exit(1);'
+        } else {
+            Invoke-VaultCompose up -d --pull never --wait object openssh
+        }
         Invoke-VaultCompose exec -T --user www-data shop php /tests/vault.php native
         return
     }
