@@ -13,7 +13,7 @@ $dc=@('compose','-p',$project,'-f','transfer.yaml','-f','transfer_preview.yaml',
 try {
     if ($Candidate) {
         $version=(Get-Content ../ocn_backup.ocmod/install.json -Raw|ConvertFrom-Json).version
-        if ($version -ne '1.4.0-alpha.1') {throw 'Expected 1.4.0-alpha.1'}
+        if ($version -ne '1.4.0-beta.1') {throw 'Expected 1.4.0-beta.1'}
         Copy-Item "screens/$version/ocn_backup.ocmod.zip" $zip
         if ((Get-Content "screens/$version/ocn_backup.ocmod.zip.sha256" -Raw).Trim() -ne "$((Get-FileHash $zip).Hash)  ocn_backup.ocmod.zip") { throw 'checksum' }
     } else {
