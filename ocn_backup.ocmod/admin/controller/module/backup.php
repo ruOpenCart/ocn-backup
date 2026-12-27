@@ -78,8 +78,9 @@ final class Backup extends \Opencart\System\Engine\Controller {
         if ($route !== 'common/dashboard' || !$this->user->isLogged()
             || !$this->user->hasPermission('access', self::ROUTE) || !isset($data['rows'])) return;
         try {
-            $this->load->language(self::ROUTE);
-            $t = json_decode($this->language->get('backup_ui'), true, 512, JSON_THROW_ON_ERROR);
+            // The dashboard view shares the language registry with this event.
+            $this->load->language(self::ROUTE, 'ocn_backup_widget');
+            $t = json_decode($this->language->get('ocn_backup_widget_backup_ui'), true, 512, JSON_THROW_ON_ERROR);
             $state = 'unavailable';
             $stamp = '';
             try {
