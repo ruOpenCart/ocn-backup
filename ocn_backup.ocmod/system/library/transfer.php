@@ -44,15 +44,33 @@ final class Transfer {
     }
 
     public function run(array $request, bool $apply): array {
+        return $this->locked(fn() => $this->execute($request, $apply));
+    }
+
+    public function drill(array $request): array {
+        require_once __DIR__.'/transfer_drill.php';
+        TransferClone::isolated();
+        self::check(!array_diff(array_keys($request), ['id','sha256','mode','url'])
+            && ($request['mode'] ?? '') === 'clone', 'drill_request');
+        return $this->locked(function () use ($request) {
+            $source = new TransferSource($this->vault, $this->files, $this->prefix, $request['id'], $request['sha256'], true);
+            $seed = new TransferSource($this->vault, $this->files, $this->prefix,
+                (string)getenv('OCN_CLONE_SEED_ID'), (string)getenv('OCN_CLONE_SEED_SHA256'), true);
+            $url = ($request['url'] ?? '') === 'http://127.0.0.1/' ? 'http://127.0.0.1:49172/' : $request['url'];
+            return TransferDrill::run($source, $seed, $this->target, $url);
+        });
+    }
+
+    private function locked(callable $work): array {
         mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
         // No connection to the source database is needed, even on a replacement server.
         $engine = new Engine(new mysqli(), $this->vault, Package::current()->version(), $this->prefix);
         $result = [];
-        $engine->whileIdle(function () use ($request,$apply,&$result) {
+        $engine->whileIdle(function () use ($work,&$result) {
             $dir = fopen($this->target, 'rb');
             try {
                 self::check(flock($dir, LOCK_EX | LOCK_NB), 'busy');
-                $result = $this->execute($request, $apply);
+                $result = $work();
             } finally {
                 fclose($dir);
             }

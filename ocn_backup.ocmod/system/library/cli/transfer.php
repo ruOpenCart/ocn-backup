@@ -24,6 +24,22 @@ $ask = static function (string $label): string {
 };
 try {
     $action = $argv[1] ?? '';
+    if (in_array($action, ['pack','check-kit'], true)) {
+        require_once dirname(__DIR__).'/transfer_kit.php';
+        fwrite(STDERR, Notice::text($lang).PHP_EOL);
+        $pack = $action === 'pack';
+        Transfer::check($pack ? (count($argv) === 4 && $argv[3] === '--tested') : count($argv) === 3, 'arguments');
+        echo json_encode(\OcnBackup\TransferKit::run($argv[2], $pack), JSON_THROW_ON_ERROR), PHP_EOL;
+        exit;
+    }
+    if ($action === 'drill') {
+        fwrite(STDERR, Notice::text($lang).PHP_EOL);
+        Transfer::check(count($argv) === 3 && $argv[2] === '--tested', 'confirmation');
+        $request = json_decode(stream_get_contents(STDIN,1048577), true, 8, JSON_THROW_ON_ERROR);
+        Transfer::check(is_array($request) && feof(STDIN), 'input');
+        echo json_encode((new Transfer())->drill($request), JSON_THROW_ON_ERROR), PHP_EOL;
+        exit;
+    }
     if ($action === 'serve') {
         fwrite(STDERR, Notice::text($lang).PHP_EOL);
         exit(\OcnBackup\TransferSandbox::serve((string)getenv('OCN_TRANSFER_DIR')));

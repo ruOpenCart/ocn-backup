@@ -50,7 +50,7 @@ PHP;
         }
     }
 
-    public static function smoke(string $root, string $url, string $variant): void {
+    public static function smoke(string $root, string $url, string $variant, bool $search = false): void {
         $probe = <<<'PHP'
 define('OCN_CLONE_CHECK', true);
 define('OCN_LOCAL_CLONE', getenv('CLONE_ROOT'));
@@ -62,18 +62,24 @@ $_SERVER = ['HTTP_HOST'=>'127.0.0.1'.(isset($url['port'])?':'.$url['port']:''), 
     'REMOTE_ADDR'=>'127.0.0.1', 'HTTP_USER_AGENT'=>'OCN Test', 'REQUEST_METHOD'=>'GET',
     'DOCUMENT_ROOT'=>getcwd(), 'PHP_SELF'=>$script,'SCRIPT_FILENAME'=>getcwd().'/index.php',
     'SCRIPT_NAME'=>$script, 'REQUEST_URI'=>$script,'QUERY_STRING'=>'','REQUEST_TIME'=>time()];
+$search = getenv('CLONE_APP') === 'search';
+if ($search) {
+    $_GET = ['route'=>'product/search', 'search'=>'Test'];
+    $_SERVER['QUERY_STRING'] = 'route=product/search&search=Test';
+    $_SERVER['REQUEST_URI'] .= '?'.$_SERVER['QUERY_STRING'];
+}
 ob_start();
 require getcwd().'/index.php';
 $html = ob_get_clean();
 if (defined('VERSION') && VERSION === '4.1.0.4' && in_array(http_response_code(), [false,200],true)
     && str_contains($html,'<strong>OCN TEST</strong>') && str_contains($html,'</html>')
-    && ($admin ? str_contains($html,'name="username"') && str_contains($html,'name="password"')
+    && ($search ? preg_match('~Test [1-9][0-9]*~',$html) === 1 : ($admin ? str_contains($html,'name="username"') && str_contains($html,'name="password"')
         : str_contains($html,'common-home')
-            && (str_contains($html,'extension/ocn_theme_ai_simple/') === (getenv('CLONE_VARIANT') !== 'stock')))) {
+            && (str_contains($html,'extension/ocn_theme_ai_simple/') === (getenv('CLONE_VARIANT') !== 'stock'))))) {
     echo 'OK';
 }
 PHP;
-        foreach (['catalog','admin'] as $app) {
+        foreach (($search ? ['catalog','admin','search'] : ['catalog','admin']) as $app) {
             $dir = "$root/web".($app === 'admin' ? '/admin' : '');
             $child = proc_open([...self::php($root),'-r',$probe],
                 [['file','/dev/null','r'],['pipe','w'],['file','/dev/null','w']],$pipes,$dir,
