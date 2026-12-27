@@ -34,7 +34,8 @@ final class Monitor {
             if (!is_int($row['at'] ?? null) || $row['at'] > time() || $row['at'] <= 0
                 || !in_array($row['state'] ?? null,['running','passed','failed'],true)
                 || !preg_match('/^[a-f0-9]{64}$/D',$row['sha256'] ?? '')) throw new \RuntimeException('state');
-            return array_intersect_key($row,array_flip(['at','state','sha256']));
+            if (isset($row['scope']) && !preg_match('/^[a-f0-9]{64}$/D',$row['scope'])) throw new \RuntimeException('scope');
+            return array_intersect_key($row,array_flip(['at','state','sha256','scope']));
         } catch (\Throwable) {
             return ['state'=>'invalid'];
         }
@@ -42,18 +43,23 @@ final class Monitor {
 
     public static function scheduled(Transfer $transfer, array $request, int $hours): array {
         Transfer::check($hours>=1 && $hours<=720 && preg_match('/^[a-f0-9]{64}$/D',$request['sha256'] ?? ''),'schedule');
+        // A different job, reference store or target cannot reuse a previous pass.
+        ksort($request);
+        $scope = hash('sha256',json_encode([$request,getenv('OCN_CLONE_SEED_ID'),getenv('OCN_CLONE_SEED_SHA256'),
+            getenv('OCN_TRANSFER_DIR'),getenv('OCN_TRANSFER_HOST'),getenv('OCN_PREFIX'),
+            \Opencart\System\Library\Extension\OcnBackup\Kit\Package::current()->version()], JSON_THROW_ON_ERROR));
         $path = self::vault().'/.startup.json';
         $lock = ControlFile::open($path.'.lock','c');
         try {
             Transfer::check(flock($lock,LOCK_EX|LOCK_NB),'busy');
             $previous = self::startup();
             if ($previous && $previous['state']==='passed' && $previous['sha256']===$request['sha256']
-                && time()-$previous['at'] < $hours*3600) {
+                && ($previous['scope'] ?? null)===$scope && time()-$previous['at'] < $hours*3600) {
                 return ['state'=>'skipped','next'=>$previous['at']+$hours*3600];
             }
-            $save = static function(string $state) use ($path,$request): void {
+            $save = static function(string $state) use ($path,$request,$scope): void {
                 $tmp = $path.'.'.bin2hex(random_bytes(8));
-                $json = json_encode(['at'=>time(),'state'=>$state,'sha256'=>$request['sha256']],JSON_THROW_ON_ERROR);
+                $json = json_encode(['at'=>time(),'state'=>$state,'sha256'=>$request['sha256'],'scope'=>$scope],JSON_THROW_ON_ERROR);
                 try {
                     if (file_put_contents($tmp,$json)!==strlen($json) || !rename($tmp,$path)) throw new \RuntimeException('write');
                 } finally {
@@ -84,7 +90,7 @@ final class Monitor {
                 break;
             }
         }
-        $match = $full && ($startup['sha256'] ?? '')===$full['sha256'];
+        $match = $full && ($startup['sha256'] ?? '')===$full['sha256'] && $startup['at']>=strtotime($full['completed']);
         return ['at'=>time(),'backup'=>$full ? strtotime($full['completed']) : 0,
             'startup'=>$match ? $startup['state'] : 'unknown','tested'=>$match ? $startup['at'] : 0,
             'free'=>$overview['usage']['free'] ?? null,'failed'=>($overview['job']['state'] ?? '')==='failed'];

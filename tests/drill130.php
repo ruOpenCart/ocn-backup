@@ -126,6 +126,12 @@ cli130($scheduled,$input,false,$kit,'isolation');
 putenv('OCN_TRANSFER_HOST=localhost');
 $result = cli130($scheduled,$input,true,$kit);
 check130(cli130($scheduled,$input,true,$kit)['state']==='skipped','interval');
+cli130($scheduled,$input + ['other'=>true],false,$kit,'drill_request');
+check130(cli130($scheduled,$input,true,$kit)['state']==='passed','retry valid job');
+putenv('OCN_CLONE_SEED_SHA256='.str_repeat('0',64));
+cli130($scheduled,$input,false,$kit,'trust');
+putenv('OCN_CLONE_SEED_SHA256='.$seed['sha256']);
+echo "PASS changed job and reference invalidate interval\n";
 echo "PASS scheduled failure, recovery and duplicate suppression\n";
 check130($result['state']==='passed' && $result['catalog'] && $result['admin_form'] && $result['cleanup']
     && $result['product_search']==='passed' && $result['variant'] === $variant && $result['restore']

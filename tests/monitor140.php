@@ -30,6 +30,9 @@ try {
     file_put_contents("$vault/.startup.json", json_encode(['sha256'=>$point['sha256'],'at'=>$t,'state'=>'passed']));
     $report = Monitor::report($overview);
     check140($report['startup']==='passed' && !str_contains(json_encode($report),'private'));
+    $old=$overview;
+    $old['copies'][0]['completed']=gmdate('c',$t+10);
+    check140(Monitor::report($old)['startup']==='unknown');
     $overview['copies'][0]['sha256']=str_repeat('b',64);
     check140(Monitor::report($overview)['startup']==='unknown');
     file_put_contents("$vault/monitor/test.json",json_encode($report+['key'=>'private']));

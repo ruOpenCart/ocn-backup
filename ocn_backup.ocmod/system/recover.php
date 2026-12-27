@@ -54,6 +54,9 @@ function assist(string $vault, bool $rescue): void {
             usleep(200000);
         }
     } finally {
+        // Expiry stops admission. Never interrupt an already admitted restore.
+        $drain = fopen($dir, 'rb');
+        if (!flock($drain, LOCK_EX)) throw new RuntimeException('drain');
         if (is_resource($child)) {
             proc_terminate($child);
             proc_close($child);
@@ -65,6 +68,7 @@ function assist(string $vault, bool $rescue): void {
         }
         rmdir("$dir/empty");
         rmdir($dir);
+        fclose($drain);
     }
 }
 
@@ -74,6 +78,22 @@ function consolePage(string $vault): void {
     header('Referrer-Policy: same-origin');
     header('X-Content-Type-Options: nosniff');
     $dir = (string)getenv('OCN_CONSOLE');
+    if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET','POST'], true)
+        || realpath($dir) !== $dir || !is_dir($dir) || dirname($dir) !== $vault
+        || !preg_match('/^\.console-[0-9a-f]{24}$/D', basename($dir))) {
+        http_response_code(404);
+        return;
+    }
+    $admission = fopen($dir, 'rb');
+    if (!flock($admission, LOCK_SH | LOCK_NB)) {
+        http_response_code(404);
+        return;
+    }
+    // The CLI server processes one request at a time. Keep the lock through session writes.
+    register_shutdown_function(static function () use ($admission): void {
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        fclose($admission);
+    });
     if (($_SERVER['REMOTE_ADDR'] ?? '') !== '127.0.0.1' || ($_SERVER['HTTP_HOST'] ?? '') !== ADDRESS
         || parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) !== '/' || dirname($dir) !== $vault
         || time() >= (int)getenv('OCN_EXPIRES') || is_file("$dir/closed")) {
@@ -83,6 +103,7 @@ function consolePage(string $vault): void {
     require_once __DIR__ . '/library/recovery_view.php';
     session_save_path($dir);
     session_name('ocn_recovery');
+    session_set_cookie_params(['lifetime'=>0, 'path'=>'/', 'domain'=>'', 'httponly'=>true, 'samesite'=>'Strict']);
     session_start(['use_strict_mode'=>1, 'cookie_httponly'=>1, 'cookie_samesite'=>'Strict', 'use_only_cookies'=>1]);
     $lang = ($_POST['lang'] ?? $_GET['lang'] ?? 'ru') === 'en' ? 'en' : 'ru';
     $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(24));
@@ -94,7 +115,7 @@ function consolePage(string $vault): void {
             http_response_code(403);
             return;
         }
-        $action = $_POST['action'] ?? '';
+        $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
         $csrf = $_SESSION['csrf'] = bin2hex(random_bytes(24));
         if ($action === 'login' && empty($_SESSION['access'])) {
             $lease = "$dir/lease";

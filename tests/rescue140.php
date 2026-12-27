@@ -60,6 +60,7 @@ foreach (['select','move'] as $mode) {
         $key=trim(fgets($pipes[1]));
         verify(strlen($key)===48,'login');
         page();
+        page(['action'=>'login','key'=>$key,'csrf'=>'wrong'],403);
         page(['action'=>'login','key'=>'wrong'],403);
         $body=page(['action'=>'login','key'=>$key]);
         verify(str_contains($body,'Квитанция проверена'),'receipt');
@@ -80,9 +81,21 @@ foreach (['select','move'] as $mode) {
             verify(str_contains(file_get_contents('/tmp/restoremove/web/config.php'),'https://staging.example.test/'),'url');
             verify($db->query('SELECT comment FROM restoremove.oc_order')->fetch_row()[0]==='PRIVATE-CANARY','orders');
         } else verify($db->query('SHOW TABLES FROM restoreselect')->num_rows===1,'selection');
+        $directories=glob('/tmp/landing/.console-*',GLOB_ONLYDIR);
+        verify(count($directories)===1,'console directory');
+        $admission=fopen($directories[0],'rb');
+        verify(flock($admission,LOCK_SH|LOCK_NB),'hold admitted operation');
         page(['action'=>'close']);
+        usleep(500000);
+        verify(proc_get_status($p)['running'],'closed console must drain admitted work');
+        page([],404);
+        fclose($admission);
+        for ($i=0;$i<50 && proc_get_status($p)['running'];$i++) usleep(100000);
+        verify(!is_dir($directories[0]),'temporary session cleaned after drain');
+        echo "PASS console stops new requests, drains admitted work and cleans session\n";
         echo "PASS rescue wizard $mode, login, search, receipt, path, prefix, confirmation, target, data\n";
     } finally {
+        if (isset($admission) && is_resource($admission)) fclose($admission);
         fclose($pipes[1]);
         usleep(500000);
         if (proc_get_status($p)['running']) proc_terminate($p);
