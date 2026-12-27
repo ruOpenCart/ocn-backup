@@ -55,10 +55,32 @@ foreach (VaultStore::PROVIDERS as $provider) {
         'host_sha256'=>base64_encode(random_bytes(32)),'user'=>'vault','password'=>bin2hex(random_bytes(24)),
         'max_bytes'=>1073741824,'interval_hours'=>24,'rate_kib'=>64];
     $settings = "$keys/$provider.json";
+    if ($provider === 's3') {
+        $policy = ['mode'=>'COMPLIANCE','until'=>gmdate('Y-m-d\TH:i:s\Z',time()+7200),'acknowledged'=>true];
+        $config['object_lock'] = $policy;
+    }
     file_put_contents($settings, json_encode($config));
     $mocks[$provider] = new VaultMock($provider);
 }
-$factory = fn($name) => $mocks[$name](...);
+$fault = 'quota';
+$locked = static function($method,$url,$headers,$body) use ($policy,$mocks,&$fault) {
+    if ($method === 'DELETE') throw new LogicException('Unexpected delete marker');
+    $res = $mocks['s3']($method,$url,$headers,$body);
+    if ($res[0] >= 300 || str_contains($url,'?')) return $res;
+    $h = ['x-amz-version-id'=>'v1','x-amz-object-lock-mode'=>$policy['mode'],
+        'x-amz-object-lock-retain-until-date'=>str_replace('Z','.000Z',$policy['until'])];
+    if ($method === 'PUT') {
+        checkVault(in_array('x-amz-object-lock-mode: COMPLIANCE',$headers,true)
+            && in_array('x-amz-object-lock-retain-until-date: '.$policy['until'],$headers,true),'Policy not requested');
+        if ($fault === 'mismatch') $h['x-amz-version-id'] = 'v2';
+    } elseif ($fault === 'missing') unset($h['x-amz-version-id']);
+    elseif ($fault === 'null') $h['x-amz-version-id'] = 'null';
+    elseif ($fault === 'wrong') $h['x-amz-object-lock-mode'] = 'GOVERNANCE';
+    elseif ($fault === 'short') $h['x-amz-object-lock-retain-until-date'] = gmdate('Y-m-d\TH:i:s\Z',time()+60);
+    elseif ($fault === 'marker' && str_ends_with($url,'.end')) unset($h['x-amz-object-lock-mode']);
+    return [...$res,$h];
+};
+$factory = fn($name) => $name==='s3' ? $locked : $mocks[$name](...);
 $run = fn($op) => Destinations::worker($op, $engine, $factory);
 $view = fn($options=[]) => Destinations::api($engine,$options);
 cliVault(['profiles'],'confirmation');
@@ -99,8 +121,29 @@ $config = json_decode(file_get_contents($s3),true,8,JSON_THROW_ON_ERROR);
 file_put_contents($s3, json_encode(['directory'=>'changed']+$config));
 checkVault($run('dispatch')['rows']['s3']['reason'] === 'config', 'Wrong target');
 file_put_contents($s3,json_encode($config));
+foreach (['mismatch','missing','null','wrong','short','marker'] as $fault) {
+    file_put_contents($state,json_encode($data));
+    $failed = $run('dispatch');
+    checkVault($failed['errors'] === 1 && $failed['rows']['s3']['reason'] === 'verify'
+        && $failed['rows']['s3']['object_lock'] === null && Destinations::pending($base,$id), $fault);
+}
+$puts = $mocks['s3']->puts;
+$fault = '';
 file_put_contents($state,json_encode($data));
 $res = $run('dispatch');
+$lockedStore = new VaultStore('s3',$config,$keys,$locked);
+refuseVault(fn()=>$lockedStore->delete("ocn-$id.end"),'protected');
+refuseVault(fn()=>new VaultStore('webdav',$config,$keys,$locked),'config');
+$denied = $config;
+$denied['object_lock']['acknowledged'] = false;
+refuseVault(fn()=>new VaultStore('s3',$denied,$keys,$locked),'config');
+$denied['object_lock'] = ['until'=>'2020-01-01T00:00:00Z']+$policy;
+$expired = new VaultStore('s3',$denied,$keys,$locked);
+refuseVault(fn()=>$expired->put("ocn-$id.end",'test'),'protected');
+checkVault($expired->get("ocn-$id.end") !== '' && $expired->target() !== $lockedStore->target(),'Expired read');
+checkVault($res['rows']['s3']['object_lock'] === $lockedStore->retention() && $puts === $mocks['s3']->puts,
+    'Retry with retention');
+echo "PASS Object Lock multipart replay, receipt, version mismatch, missing, null, mode, expiry, delete blocked\n";
 checkVault($res['errors']===0 && $res['rows']['s3']['state']==='transferred' && !Destinations::pending($base,$id)
     && $original === $mocks['webdav']->calls && !file_exists("$base/.dispatch-$id.enc"),'Retry');
 echo "PASS scheduled fanout, quota, target change, replay, no credential leak or duplicate\n";
@@ -131,6 +174,7 @@ echo "PASS encrypted checkpoint, tamper refusal, partial write rollback, resume 
 
 $proc = proc_open([PHP_BINARY,'/tests/vault_https.php','server'],[1=>['pipe','w']],$pipes);
 try {
+    unset($config['object_lock']);
     $local = ['host'=>'localhost','port'=>(int)fgets($pipes[1])] + $config;
     $object = 'ocn-' . bin2hex(random_bytes(16)) . '-00000000.bin';
     $body = random_bytes(512*1024);

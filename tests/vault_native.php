@@ -35,6 +35,20 @@ foreach (['s3','minio'] as $provider) {
 }
 [$old,$oldDigest] = snapshotVault($engine, 'database');
 if ($beta) {
+    // Separate versioned bucket, isolated tmpfs only. No contact with external accounts.
+    curl_setopt_array($curl,[CURLOPT_URL=>'https://object:9000/ocn-locked', CURLOPT_HTTPHEADER=>[
+        'x-amz-content-sha256: '.hash('sha256',''), 'x-amz-bucket-object-lock-enabled: true']]);
+    checkVault(curl_exec($curl) !== false && curl_getinfo($curl,CURLINFO_RESPONSE_CODE) === 200,'Object Lock bucket');
+    foreach (['GOVERNANCE','COMPLIANCE'] as $mode) {
+        $policy = ['mode'=>$mode,'until'=>gmdate('Y-m-d\TH:i:s\Z',time()+3600),'acknowledged'=>true];
+        $locked = new VaultStore('minio',['bucket'=>'ocn-locked','object_lock'=>$policy]+$ops+$s3,$keys);
+        $object = 'ocn-'.bin2hex(random_bytes(16)).'.end';
+        $data = random_bytes(128);
+        $locked->put($object,$data);
+        checkVault($locked->readback($object)===$data,'MinIO verified lock');
+        refuseVault(fn()=>$locked->delete($object),'protected');
+        echo "PASS MinIO $mode versioned PUT and GET, DELETE blocked\n";
+    }
     $dav = $ops + ['host'=>'dav','user'=>'vault','password'=>getenv('TEST_S3_SECRET')];
     checkVault(!(new VaultStore('webdav',$dav,$keys))->inventory(),'Initial WebDAV inventory');
     refuseVault(fn()=>(new VaultStore('webdav',['password'=>bin2hex(random_bytes(16))]+$dav,$keys))->inventory(),'revoked');

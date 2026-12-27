@@ -19,8 +19,8 @@ trait VaultRemote {
         return $nonce . sodium_crypto_secretbox(json_encode($meta, JSON_THROW_ON_ERROR), $nonce, $this->markerKey());
     }
 
-    private function receipt(string $id): array {
-        $raw = $this->store->get("ocn-$id.end");
+    private function receipt(string $id, bool $readback = false): array {
+        $raw = $readback ? $this->store->readback("ocn-$id.end") : $this->store->get("ocn-$id.end");
         self::check(strlen($raw) > 40 && strlen($raw) <= 2048, 'verify');
         $json = sodium_crypto_secretbox_open(substr($raw,24), substr($raw,0,24), $this->markerKey());
         self::check($json !== false, 'key');
@@ -57,12 +57,14 @@ trait VaultRemote {
                 $block = fread($stream, $size);
                 self::check(strlen($block) === $size, 'disk');
                 if (!isset($objects[$name]) && !$done) $this->store->put($name, $block);
-                self::check(hash_equals($block, $this->store->get($name)), 'verify');
+                self::check(hash_equals($block, $this->store->readback($name)), 'verify');
             }
             self::check(hash_equals($meta['hash'], hash_file('sha256', $path)), 'verify');
             if (!$done) $this->store->put($marker, $this->marker($meta));
-            self::check($this->receipt($id) === $meta, 'verify');
-            return ['state'=>'transferred','id'=>$id,'bytes'=>$bytes];
+            self::check($this->receipt($id, true) === $meta, 'verify');
+            $result = ['state'=>'transferred','id'=>$id,'bytes'=>$bytes];
+            if ($this->store->retention()) $result['object_lock'] = $this->store->retention();
+            return $result;
         } finally {
             fclose($stream);
         }

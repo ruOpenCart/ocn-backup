@@ -102,6 +102,7 @@ final class Destinations {
             $rows[$name] = [
                 'ready'=>$target !== '', 'enabled'=>isset($s['selected'][$name]),
                 'profile'=>$changed ? 'changed' : ($p['reason'] ?? ($target ? 'ready' : 'offline')),
+                'object_lock'=>$last['object_lock'] ?? null,
                 'pending'=>count(array_column($s['queue'], $name)),
                 'check'=>isset($s['checks'][$name]),
                 'state'=>$last['state'] ?? 'none', 'at'=>$last['at'] ?? 0, 'reason'=>$last['reason'] ?? '',
@@ -211,9 +212,10 @@ final class Destinations {
                             self::check((bool)preg_match('/^[a-f0-9]{32}$/D', $id));
                             $digest = $s['queue'][$id][$name]['digest'];
                             if (!file_exists("$dir/.dispatch-$id.enc")) $vault->run('seal', '', $id, $digest, true);
-                            $vault->run('upload', $name, $id, $digest, true, $target, $s['rate']);
+                            $upload = $vault->run('upload', $name, $id, $digest, true, $target, $s['rate']);
                         }
                         $result = ['state'=>$check ? 'connected' : 'transferred'];
+                        if (!$check && isset($upload['object_lock'])) $result['object_lock'] = $upload['object_lock'];
                     } catch (Throwable $error) {
                         $result = ['state'=>'failed', 'reason'=>Vault::reason($error)];
                         $errors++;

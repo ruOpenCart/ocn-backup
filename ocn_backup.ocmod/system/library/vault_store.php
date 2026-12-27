@@ -15,6 +15,9 @@ final class VaultStore {
     private string $dir;
     private bool $s3;
     private int $rate;
+    private array $retention = [];
+    private array $responseHeaders = [];
+    private ?array $written = null;
 
     private static function check(bool $ok, string $reason = 'config'): void {
         if (!$ok) throw new RuntimeException($reason);
@@ -36,6 +39,14 @@ final class VaultStore {
         $this->base = ($ssh ? 'sftp://' : 'https://') . $c['host'] . ':' . $port;
         $this->dir = '/' . $c['directory'] . '/';
         $this->s3 = in_array($provider, ['s3','minio'], true);
+        if (array_key_exists('object_lock', $c)) {
+            $rule = $c['object_lock'];
+            self::check($this->s3 && is_array($rule) && count($rule) === 3 && ($rule['acknowledged'] ?? null) === true
+                && in_array($rule['mode'] ?? '', ['GOVERNANCE','COMPLIANCE'], true)
+                && is_string($rule['until'] ?? null) && strtotime($rule['until']) !== false
+                && gmdate('Y-m-d\TH:i:s\Z', strtotime($rule['until'])) === $rule['until']);
+            $this->retention = ['mode'=>$rule['mode'], 'until'=>$rule['until']];
+        }
         if ($ssh) {
             self::check(preg_match('~^[a-zA-Z0-9+/]{43}=$~D', $c['host_sha256']) === 1);
             Vault::privateFile("$keys/sftp.key");
@@ -56,8 +67,10 @@ final class VaultStore {
     // Credentials may rotate without changing the storage location. A change
     // of endpoint, SSH trust anchor, principal or namespace requires a new trial.
     public function target(): string {
-        return hash('sha256', json_encode([$this->provider, $this->base, $this->dir, $this->config['user'],
-            $this->config['region'] ?? '', $this->config['host_sha256'] ?? ''], JSON_THROW_ON_ERROR));
+        $target = [$this->provider, $this->base, $this->dir, $this->config['user'],
+            $this->config['region'] ?? '', $this->config['host_sha256'] ?? ''];
+        if ($this->retention) $target[] = $this->retention;
+        return hash('sha256', json_encode($target, JSON_THROW_ON_ERROR));
     }
 
     // Use libcurl's maintained AWS signing and SSH implementation. A build
@@ -70,6 +83,7 @@ final class VaultStore {
             'unsupported');
         $curl = curl_init($url);
         $response = '';
+        $received = [];
         $options = [
             CURLOPT_FOLLOWLOCATION=>false, CURLOPT_PROXY=>'', CURLOPT_CONNECTTIMEOUT=>10, CURLOPT_TIMEOUT=>90,
             CURLOPT_USERNAME=>$c['user'],
@@ -114,6 +128,17 @@ final class VaultStore {
             $options += [CURLOPT_CUSTOMREQUEST=>$method, CURLOPT_SSL_VERIFYPEER=>true,
                 CURLOPT_SSL_VERIFYHOST=>2, CURLOPT_PASSWORD=>$c['password']];
             if ($this->s3) {
+                if ($this->retention) {
+                    $options[CURLOPT_HEADERFUNCTION] = static function ($curl, string $line) use (&$received): int {
+                        if (str_starts_with($line, 'HTTP/')) $received = [];
+                        if (preg_match('/^(x-amz-version-id|x-amz-object-lock-mode|x-amz-object-lock-retain-until-date):/i', $line, $m)) {
+                            $key = strtolower($m[1]);
+                            if (isset($received[$key]) || strlen($line) > 2048) return 0;
+                            $received[$key] = trim(substr($line, strlen($m[0])));
+                        }
+                        return strlen($line);
+                    };
+                }
                 $options[CURLOPT_AWS_SIGV4] = 'aws:amz:' . $c['region'] . ':s3';
                 $headers[] = 'x-amz-content-sha256: ' . hash('sha256', $body);
             } else {
@@ -128,13 +153,15 @@ final class VaultStore {
             if (in_array($error, [51,60,67,90], true)) throw new RuntimeException('revoked');
             return [0,''];
         }
-        return [$ssh ? 200 : curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $response];
+        return [$ssh ? 200 : curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $response, $received];
     }
 
     private function request(string $method, string $suffix, array $headers = [], string $body = ''): string {
         for ($i = 0; ; $i++) {
             $call = $this->transport ?? $this->transfer(...);
-            [$status, $response] = $call($method, $this->base . $suffix, $headers, $body);
+            $result = $call($method, $this->base . $suffix, $headers, $body);
+            [$status, $response] = $result;
+            $this->responseHeaders = $result[2] ?? [];
             self::check(is_int($status) && is_string($response) && strlen($response) <= self::PART, 'verify');
             if ($status === 507 || ($status === 403 && str_contains($response, 'QuotaExceeded'))) throw new RuntimeException('quota');
             if (in_array($status, [401,403], true)) throw new RuntimeException('revoked');
@@ -200,7 +227,42 @@ final class VaultStore {
 
     public function put(string $name, string $body): void {
         self::check(self::valid($name) && strlen($body) <= self::PART);
-        $this->request('PUT', $this->dir . $name, ['If-None-Match: *','Content-Type: application/octet-stream'], $body);
+        $headers = ['If-None-Match: *','Content-Type: application/octet-stream'];
+        if ($this->retention) {
+            self::check(strtotime($this->retention['until']) > time(), 'protected');
+            $headers[] = 'x-amz-object-lock-mode: ' . $this->retention['mode'];
+            $headers[] = 'x-amz-object-lock-retain-until-date: ' . $this->retention['until'];
+            $headers[] = 'x-amz-sdk-checksum-algorithm: SHA256';
+            $headers[] = 'x-amz-checksum-sha256: ' . base64_encode(hash('sha256', $body, true));
+        }
+        $this->request('PUT', $this->dir . $name, $headers, $body);
+        if ($this->retention) $this->written = [$name, $this->version()];
+    }
+
+    private function version(): string {
+        $value = $this->responseHeaders['x-amz-version-id'] ?? '';
+        self::check(is_string($value) && $value !== '' && strtolower($value) !== 'null', 'verify');
+        return $value;
+    }
+
+    public function retention(): array {
+        return $this->retention;
+    }
+
+    // Check the current version on every read-back, including resumed uploads.
+    // Recovery must remain possible after expiry and for pre-Object Lock points.
+    public function readback(string $name): string {
+        $bytes = $this->get($name);
+        if ($this->retention) {
+            $version = $this->version();
+            $date = $this->responseHeaders['x-amz-object-lock-retain-until-date'] ?? '';
+            self::check(($this->written === null || $this->written === [$name, $version])
+                && ($this->responseHeaders['x-amz-object-lock-mode'] ?? '') === $this->retention['mode']
+                && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.0+)?Z$/D', $date)
+                && strtotime($date) === strtotime($this->retention['until']) && strtotime($date) > time(), 'verify');
+            $this->written = null;
+        }
+        return $bytes;
     }
 
     public function get(string $name): string {
@@ -210,6 +272,8 @@ final class VaultStore {
 
     public function delete(string $name): void {
         self::check(self::valid($name));
+        // Even an unversioned DELETE could hide a protected object behind a delete marker.
+        self::check(!$this->retention, 'protected');
         $this->request('DELETE', $this->dir . $name);
     }
 }

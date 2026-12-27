@@ -16,7 +16,7 @@ if (($argv[1] ?? '') === 'server') {
     $context = stream_context_create(['ssl'=>['local_cert'=>"$base/ca.pem",'local_pk'=>"$base/ca.key"]]);
     $server = stream_socket_server('tls://127.0.0.1:0',$code,$message,STREAM_SERVER_BIND|STREAM_SERVER_LISTEN,$context);
     echo explode(':',stream_socket_get_name($server,false))[1], "\n";
-    $items = [];
+    $items = $retention = [];
     while (true) {
         $socket = @stream_socket_accept($server, 8);
         if (!$socket) continue; // Deliberate hostname mismatch.
@@ -45,6 +45,7 @@ if (($argv[1] ?? '') === 'server') {
         }
         $result = '';
         $status = 200;
+        $extra = '';
         $name = basename($request);
         if ($method === 'PROPFIND') {
             httpsCheck($request === '/store/' && $h['depth'] === '1','DAV depth');
@@ -58,13 +59,25 @@ if (($argv[1] ?? '') === 'server') {
             $result .= '</ListBucketResult>';
         } elseif ($method === 'PUT') {
             httpsCheck(($h['if-none-match'] ?? '') === '*', 'Conditional PUT');
+            if (isset($h['x-amz-object-lock-mode'])) {
+                httpsCheck($s3 && !isset($h['x-amz-bypass-governance-retention'])
+                    && $h['x-amz-checksum-sha256'] === base64_encode(hash('sha256',$body,true))
+                    && $h['x-amz-sdk-checksum-algorithm'] === 'SHA256', 'Missing signed checksum');
+                foreach (['x-amz-object-lock-mode','x-amz-object-lock-retain-until-date','x-amz-checksum-sha256'] as $key) {
+                    httpsCheck(str_contains($auth, $key), "Unsigned header $key");
+                }
+                $extra = "x-amz-version-id: local-version\r\n";
+                $retention[$name] = $extra . "X-Amz-Object-Lock-Mode: {$h['x-amz-object-lock-mode']}\r\n"
+                    . "x-amz-object-lock-retain-until-date: {$h['x-amz-object-lock-retain-until-date']}\r\n";
+            }
             $items[$name] = $body;
         } elseif ($method === 'DELETE') {
             unset($items[$name]);
         } elseif ($method === 'GET') {
             $result = $items[$name];
+            $extra = $retention[$name] ?? '';
         } else throw new LogicException('Unexpected method');
-        fwrite($socket,"HTTP/1.1 $status OK\r\nConnection: close\r\nContent-Length: ".strlen($result)."\r\n\r\n".$result);
+        fwrite($socket,"HTTP/1.1 $status OK\r\n{$extra}Connection: close\r\nContent-Length: ".strlen($result)."\r\n\r\n".$result);
         fclose($socket);
     }
 }
@@ -88,6 +101,13 @@ try {
         $store->delete($object);
         httpsCheck(!$store->inventory(),'TLS delete');
         echo "PASS native curl TLS $provider headers, PUT, list, GET, DELETE\n";
+    }
+    if (defined('CURLOPT_AWS_SIGV4')) {
+        $policy = ['acknowledged'=>true, 'mode'=>'GOVERNANCE','until'=>gmdate('Y-m-d\TH:i:s\Z', time()+3600)];
+        $locked = new VaultStore('s3', ['object_lock'=>$policy]+$config, $base);
+        $locked->put($object, $payload);
+        httpsCheck($locked->readback($object) === $payload, 'Signed lock confirmation');
+        echo "PASS TLS SigV4 signed Object Lock mode, retention and SHA-256, versioned readback\n";
     }
     $bad = new VaultStore('webdav', ['host'=>'127.0.0.1']+$config, $base);
     try { $bad->inventory(); throw new LogicException('Wrong TLS host accepted'); }
