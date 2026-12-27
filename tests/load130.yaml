@@ -1,0 +1,15 @@
+services:
+  db:
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    command: ["--innodb-buffer-pool-size=128M","--max-connections=30"]
+  shop:
+    cpus: 1
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      OCN_BACKUP_DIR: /srv/large-vault
+      OCN_LARGE_TEST: isolated
+    volumes:
+      - ./screens/${LOAD130_PROJECT:?Set project directory}:/opt/backup:ro
