@@ -17,7 +17,7 @@ function Invoke-Fault130Compose {
 $dir=$null
 try {
     $version=(Get-Content ../ocn_backup.ocmod/install.json -Raw | ConvertFrom-Json).version
-    if ($version -notmatch '^1\.(?:3\.0(?:-rc\.\d+)?|4\.0-beta\.1)$') {throw 'Expected release candidate'}
+    if ($version -notmatch '^1\.(?:3\.0(?:-rc\.\d+)?|4\.0-(?:beta|rc)\.1)$') {throw 'Expected release candidate'}
     $zip="screens/$version/ocn_backup.ocmod.zip"
     $hash=(Get-FileHash $zip).Hash
     if ((Get-Content "$zip.sha256" -Raw).Trim() -ne "$hash  ocn_backup.ocmod.zip") {throw 'Checksum'}
