@@ -1,0 +1,12 @@
+services:
+  shop:
+    environment:
+      OCN_STATE_TEST: isolated
+      OCN_WEBROOT: /var/www/html
+      OCN_CLOUD_MODE: mock
+      OCN_VAULT_KEYS: /var/www/vkeys
+      OCN_VAULT_KIT: /kit
+    volumes:
+      - ./screens/1.3.0/ocn_backup.ocmod.zip:/candidate.zip:ro
+      - ./vault_mock.php:/tests/vault_mock.php:ro
+      - ./state130.php:/tests/state130.php:ro

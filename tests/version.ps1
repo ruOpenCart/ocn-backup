@@ -18,7 +18,7 @@ function Invoke-VersionCompose {
 Push-Location $PSScriptRoot
 try {
     $env:VERSION_FROM = if ($FromBeta130) {'1.3.0-beta.1'} elseif ($FromAlpha130) {'1.3.0-alpha.1'} elseif ($FromBeta) {'1.2.0-beta.1'} elseif ($FromAlpha) {'1.2.0-alpha.1'} else {'1.2.0'}
-    $original = if ($FromBeta130) {'screens/1.3.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha130) {'screens/1.3.0-alpha.1/ocn_backup.ocmod.zip'} elseif ($FromBeta) {'screens/1.2.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha) {'screens/1.2.0-alpha.1/ocn_backup.ocmod.zip'} else {'../ocn_backup.ocmod.zip'}
+    $original = if ($FromBeta130) {'screens/1.3.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha130) {'screens/1.3.0-alpha.1/ocn_backup.ocmod.zip'} elseif ($FromBeta) {'screens/1.2.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha) {'screens/1.2.0-alpha.1/ocn_backup.ocmod.zip'} else {'screens/1.2.0/ocn_backup.ocmod.zip'}
     $digest = if ($FromBeta130) {'6f99a96de1685a96205bf7ffdd569495282bbb4cb313d254e8a9e7b0155896bb'} elseif ($FromAlpha130) {'4fc524e688319e75e7506ee432826d04a189c89ecf59105a5c9634fb3f3bc4c0'} elseif ($FromBeta) {'ab1b6effe89754586e16e7a83b5e7ea0c8e233205ff7e5141a57076ddfa46a8e'} elseif ($FromAlpha) {'b4b4bffe6ed86b37f4b5f265a6d8a15d4b4598328372786a9474453ff585432f'} else {'f0a0304d147db0f9a34eb9b199c67c0309f416af027cd110ab9bbbbf50b48a84'}
     if ((Get-FileHash $original).Hash -ne $digest) {throw "Expected original $env:VERSION_FROM package"}
     Write-Output "Candidate $((Get-FileHash screens/ocn_backup.ocmod.zip).Hash)"
