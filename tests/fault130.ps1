@@ -17,7 +17,7 @@ function Invoke-Fault130Compose {
 $dir=$null
 try {
     $version=(Get-Content ../ocn_backup.ocmod/install.json -Raw | ConvertFrom-Json).version
-    if ($version -notmatch '^1\.3\.0(?:-rc\.\d+)?$') {throw 'Expected release candidate'}
+    if ($version -notmatch '^1\.(?:3\.0(?:-rc\.\d+)?|4\.0-beta\.1)$') {throw 'Expected release candidate'}
     $zip="screens/$version/ocn_backup.ocmod.zip"
     $hash=(Get-FileHash $zip).Hash
     if ((Get-Content "$zip.sha256" -Raw).Trim() -ne "$hash  ocn_backup.ocmod.zip") {throw 'Checksum'}
@@ -31,6 +31,10 @@ try {
     Invoke-Fault130Compose @shop @php verify
     Invoke-Fault130Compose exec -d --user www-data shop @php sql
     Invoke-Fault130Compose @shop sh -ec 'for i in $(seq 1 900); do if test -f /handoff/sql-failed; then echo "SQL worker failed"; exit 1; fi; if test -f /handoff/partial; then exit 0; fi; sleep 0.2; done; exit 1'
+    $dbContainer=docker @dc ps -q db
+    if ($LASTEXITCODE -or !$dbContainer) {throw 'Missing disposable database'}
+    $owner=docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' $dbContainer
+    if ($LASTEXITCODE -or $owner -ne $p) {throw 'Unexpected database owner'}
     Invoke-Fault130Compose kill -s SIGKILL db
     Invoke-Fault130Compose @shop touch /handoff/stopped
     Invoke-Fault130Compose @shop sh -ec 'for i in $(seq 1 300); do if test -f /handoff/sql-failed; then echo "SQL worker failed"; exit 1; fi; if test -f /handoff/lost; then exit 0; fi; sleep 0.2; done; exit 1'
