@@ -26,7 +26,13 @@
         make('code','php system/backup.php transfer check-kit SHA256_MANIFEST'),
         make('p',tr('Для проверки витрины скачайте задание клона в мастере. Используйте отдельный стенд без сети, с чистым эталоном и пустой тестовой базой. Команда удаляет тестовые цели. Сначала проверьте пути и сохраните независимую копию.',
           'Download a clone job from the wizard. Use an offline host, a clean reference installation and an empty test database. The test removes its targets. Verify the paths and keep an independent backup first.')),
-        make('code','php system/backup.php transfer drill --tested < clone.json'));
+        make('code','php system/backup.php transfer drill --tested < clone.json'),
+        make('p',tr('Для cron на изолированном стенде укажите интервал OCN_DRILL_HOURS от 1 до 720 часов. По умолчанию 168. Обновляйте задание после смены точки.',
+          'On the isolated cron host, set OCN_DRILL_HOURS from 1 to 720 hours. Default 168. Replace the job when the backup changes.')),
+        make('code','php system/backup.php transfer scheduled-drill --tested < clone.json'),
+        make('p',tr('Для сводки передайте отчёт CLI по доверенному каналу в закрытый каталог monitor внутри хранилища. Используйте отдельное имя для каждого магазина. Через сутки отчёт устареет.',
+          'For the store overview, send each CLI report through a trusted channel to the private monitor directory in the vault. Use one filename per store. Reports expire after 24 hours.')),
+        make('code','php system/backup.php monitor DATABASE PREFIX > shop-1.json'));
     }
     function chart(title,stats,field,format) {
       const card=make('section');
@@ -90,7 +96,40 @@
       metric('hard-drive',tr('Свободно на диске','Free disk space'),usage?size(usage.free):'—',usage?tr('Всего ','Total ')+size(usage.total):'—',bar);
       metric('calendar-days',tr('Следующий запуск','Next run'),sched.enabled?utc(sched.nearest||sched.next):'—',full?tr('Последняя полная · ','Latest full · ')+utc(full.completed):'—');
       metric('stopwatch',tr('Планировщик','Scheduler'),t['cron_'+cron]||'—',cron==='late'?tr('Проверьте системный cron. Остановленный процесс не отправит уведомление.','Check system cron. A stopped process cannot send alerts.'):utc(sched.heartbeat));
+      const low=usage && (usage.free<16777216 || usage.days!==null && usage.days<=7);
+      const forecast=!usage ? tr('Нет данных','Unavailable') : usage.free===0 ? tr('Диск заполнен','Disk full')
+        : usage.rate===null ? t.space_wait : usage.days===null ? t.space_flat : '≈ '+usage.days.toLocaleString()+' '+t.space_days;
+      const advice=low ? tr('Увеличьте место или перенесите копии. Сохраните защищённые точки, их базы и последнюю проверенную копию.',
+        'Expand storage or move backups. Keep protected points, their bases and the last verified backup.')
+        : tr('Оценка по росту объёма локальных копий за период до 30 дней. Ротация не меняется.',
+          'Based on local backup growth over up to 30 days. Retention is unchanged.');
+      metric('hourglass-half',tr('До заполнения диска','Time to disk full'),forecast,advice);
+      if(low) grid.lastChild.classList.add('text-danger');
+      const independent=c.filter(point=>point.profile==='full' && !point.parent && point.consistency==='frozen');
+      metric('shield-halved',tr('Независимые полные копии','Standalone full backups'),String(independent.length),
+        independent.length?utc(independent[0].completed):tr('Создайте полную копию без привязки','Create a full backup without a base'));
+      metric('link',tr('Зависимые копии','Dependent backups'),String(c.filter(point=>point.parent).length),
+        tr('Проверяйте цепочку перед восстановлением','Check the chain before restoring'));
       host.replaceChildren(hero,grid);
+      const fleet=make('section');
+      const names={passed:tr('Запуск проверен','Startup passed'),failed:tr('Ошибка','Failed'),
+        running:tr('Запуск начат','Startup started'),unknown:tr('Запуск не проверен','Startup unverified'),
+        stale:tr('Отчёт устарел','Stale report'),invalid:tr('Ошибка отчёта','Invalid report')};
+      if (s.fleet?.length) {
+        fleet.append(make('h2',tr('Магазины · локальные отчёты','Stores · local reports')));
+        const cards=make('div',null,'bk-metrics');
+        for(const entry of s.fleet){
+          const card=make('section');
+          card.append(make('h3',entry.name),make('strong',names[entry.state]||names.invalid,entry.state==='passed'?'text-success':['failed','invalid'].includes(entry.state)?'text-danger':''),
+            make('small',tr('Отчёт · ','Reported · ')+utc(entry.at)),
+            make('small',tr('Полная копия · ','Full backup · ')+utc(entry.backup)),
+            make('small',tr('Проверка запуска · ','Startup test · ')+utc(entry.tested)),
+            make('small',tr('Свободно · ','Free · ')+(entry.free==null?'—':size(entry.free))));
+          cards.append(card);
+        }
+        fleet.append(cards);
+        host.append(fleet);
+      }
       const charts=el('charts'), stats=(sched.stats||[]).slice(-14);
       const seconds=n=>new Intl.NumberFormat(ru?'ru-RU':'en-GB',{maximumFractionDigits:2}).format(n/1000)+tr(' с',' s');
       const plots=make('div',null,'bk-metrics');

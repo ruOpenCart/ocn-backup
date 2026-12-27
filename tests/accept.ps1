@@ -21,6 +21,9 @@ function Invoke-AcceptCompose {
 try {
     Write-Output $env:ACCEPT_RUN
     Invoke-AcceptCompose up -d --pull never --wait shop
+    if ($env:OCN_MONITOR_TEST -eq 'disposable') {
+        Invoke-AcceptCompose exec -T --user www-data shop php -r '$dir="/var/www/vault/monitor"; mkdir($dir,0700);foreach(["North"=>0,"South"=>90000,"West"=>0] as $name=>$lag){$t=time()-$lag;file_put_contents("$dir/$name.json",json_encode(["at"=>$t,"backup"=>$t-1800,"tested"=>$t-600,"startup"=>"passed","free"=>16500000000,"failed"=>$name==="West"]));}'
+    }
     Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs
     Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
     if ($RemovePackage) {

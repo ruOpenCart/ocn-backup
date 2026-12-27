@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Opencart\Admin\Controller\Extension\OcnBackup\Module;
 
 use OcnBackup\Runtime;
+use OcnBackup\Monitor;
+require_once DIR_EXTENSION . 'ocn_backup/system/library/monitor.php';
 use OcnBackup\CloudSetup;
 use OcnBackup\CloudQueue;
 use OcnBackup\Engine;
@@ -486,7 +488,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'destinations' => $this->allowed('cloud') && $this->allowed('download') ? 'schedule' : null,
             'protect', 'undo', 'purge' => 'delete',
             'history', 'capture', 'changes', 'diff' => 'history',
-            'compare' => 'download',
+            'compare', 'chain' => 'download',
             'transfer_items' => $this->allowed('restore') ? 'download' : null,
             'download', 'restore', 'delete' => $action,
             'status', 'preview', 'diagnostics' => '',
@@ -569,7 +571,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'start' => $engine->start($profile, $selection, $post),
                 'transfer_items' => $engine->transferItems($id, $post['digest'] ?? '', $post['kind'] ?? '', trim($post['search'] ?? '')),
                 'compare' => $engine->compare($post['base'] ?? '', $id, $post['base_digest'] ?? '', $post['digest'] ?? ''),
-                'status' => $engine->overview() + ['schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
+                'chain' => $engine->chain((string)($post['id'] ?? '')),
+                'status' => $engine->overview() + ['fleet'=>$this->allowed('schedule') ? Monitor::fleet() : [], 'schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
                 'step' => $engine->step($id, filter_var($post['cursor'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE)),
                 'delete' => $engine->delete($id, true),
                 'restore' => $engine->restore($id, $post['digest'] ?? '', DB_DATABASE)

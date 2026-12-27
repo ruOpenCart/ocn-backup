@@ -109,10 +109,10 @@
   function fields() {
     const custom = profile === 'custom';
     const groups = custom ? [...el('groups').querySelectorAll('input:checked')].map(input => input.value) : [];
-    const images = profile === 'full' || groups.includes('images');
+    const withFiles = ['full','update'].includes(profile) || groups.length > 0;
     return {
       profile, groups, selection: custom ? [...selected] : [],
-      parent: images ? el('parent').value : '',
+      parent: withFiles ? el('parent').value : '',
       structure: Number(el('structure').checked), data: Number(el('data').checked),
       gzip: Number(el('gzip').checked), analysis: el('data').checked ? el('analysis').value : 'none'
     };
@@ -153,7 +153,7 @@
     const current = ++sequence;
     const options = fields();
     el('groups').hidden = profile !== 'custom';
-    el('delta').hidden = profile !== 'full' && !options.groups.includes('images');
+    el('delta').hidden = !['full','update'].includes(profile) && !options.groups.length;
     el('data-warning').hidden = !!options.structure;
     el('breakdown').hidden = true;
     estimating = true;
@@ -777,7 +777,7 @@
     const parent = el('parent');
     const previous = parent.value;
     parent.replaceChildren(new Option(t.originals, ''));
-    for (const copy of state.copies.filter(item => item.images)) {
+    for (const copy of state.copies.filter(item => item.files > 0)) {
       parent.add(new Option(t.delta + ' · ' + date(copy.completed) + ' · ' + copy.id.slice(0, 8), copy.id));
     }
     if ([...parent.options].some(option => option.value === previous)) parent.value = previous;
@@ -823,6 +823,29 @@
       actions.querySelectorAll('button').forEach(button => {
         button.onclick = () => perform(button.dataset.action, copy.id, button.dataset.format);
       });
+      if (download && copy.files) {
+        const ru=locale==='ru-RU';
+        const check=node('button',ru?'Проверить цепочку':'Check chain');
+        check.type='button';
+        check.className='btn btn-sm btn-outline-primary';
+        const outcome=node('small');
+        outcome.setAttribute('role','status');
+        summary.append(outcome);
+        check.onclick=async()=>{
+          check.disabled=true;
+          summary.open=true;
+          outcome.textContent='…';
+          try {
+            const data=await request('chain',{id:copy.id});
+            const labels=ru?{ok:'Цепочка проверена',damaged:'Повреждение',missing:'Нет основы',unavailable:'Хранилище недоступно'}:
+              {ok:'Chain verified',damaged:'Corrupt',missing:'Missing base',unavailable:'Storage unavailable'};
+            outcome.textContent=[labels[data.status]||t.fail, ...data.chain.map(id=>id.slice(0,8)),
+              data.status==='ok'?'':(ru?'Сохраните все точки и верните исходную копию. Затронуты ':'Keep all points and recover the original. Affected ')+data.affected.join(', ')].filter(Boolean).join(' · ');
+          } catch(e) { outcome.textContent=e.message; }
+          finally { check.disabled=false; }
+        };
+        actions.append(check);
+      }
       row.append(summary, actions);
       return row;
     }));

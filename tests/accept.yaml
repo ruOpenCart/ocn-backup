@@ -9,6 +9,10 @@ services:
       test: ["CMD-SHELL", "if command -v healthcheck.sh >/dev/null; then healthcheck.sh --connect --innodb_initialized; else MYSQL_PWD=$$MYSQL_ROOT_PASSWORD mysql -h127.0.0.1 -uroot opencart -e 'SELECT 1' >/dev/null; fi"]
   shop:
     image: ocn-php:${ACCEPT_PHP}
+    tmpfs:
+      - /var/www/html:size=256m,mode=0755
+      - /var/www/vault:size=512m,mode=0700
+      - /var/www/rehearsal:size=256m,mode=0700
     volumes:
       - ./screens/${ACCEPT_CORE}.tar:/core.tar:ro
       - ./theme8.sh:/tests/theme8.sh:ro

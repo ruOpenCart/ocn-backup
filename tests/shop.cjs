@@ -400,6 +400,12 @@ async function run(browser) {
     phase='overview';
     await page.locator('#bk-summary .bk-hero').waitFor();
     await page.locator('#bk-summary .bk-signal.pass').waitFor({timeout:5000});
+    if ((await post('status')).fleet?.length) {
+      const statuses=(await post('status')).fleet.map(r=>r.state).sort();
+      assert.deepEqual(statuses,['failed','passed','stale']);
+      await page.locator('#bk-summary').getByText('North',{exact:true}).waitFor({timeout:5000});
+      console.log('PASS fleet good, failed and stale');
+    }
     await shot('overview');
     await openTab('services');
     await page.locator('#bk-destinations button').first().waitFor({timeout:5000});
@@ -497,6 +503,18 @@ async function run(browser) {
   assert.ok(selected.extras.includes('analysis.json'));
   await page.waitForFunction(()=>!document.querySelector('#bk-refresh').disabled);
   await openTab('copies');
+  phase='chain';
+  const chainCheck=page.getByRole('button',{name:'Проверить цепочку',exact:true}).first();
+  if(await page.locator('#bk-copies button').filter({hasText:'Проверить цепочку'}).count()){
+    const first=page.locator('#bk-copies details').first();
+    await chainCheck.click();
+    await first.locator('[role=status]').waitFor();
+    await page.waitForFunction(()=>document.querySelector('#bk-copies details [role=status]').textContent!=='…',{},{timeout:40000});
+    assert.match(await first.locator('[role=status]').textContent(),/Цепочка проверена/);
+    const chain=await post('chain',{id:selected.id});
+    assert.deepEqual(chain.chain,[selected.id,copy.id]);
+    console.log('PASS two generation chain');
+  }
   await shot('chain');
   phase='calendar';
   const dayButton = page.locator('#bk-days button').first();

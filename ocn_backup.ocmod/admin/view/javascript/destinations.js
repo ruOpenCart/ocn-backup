@@ -59,6 +59,7 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
       toggle.append(label);
       choices.push(input);
       add(card,'div',labels[row.profile] || '—',row.ready && row.profile==='ready' ? 'text-success' : 'text-body-secondary');
+      if (row.object_lock) add(card,'small','Object Lock · '+row.object_lock.mode+' · '+row.object_lock.until,'d-block text-break');
       add(card,'div',text('В очереди','Queued')+' · '+row.pending);
       add(card,'div',[labels[row.state],labels[row.reason],row.at && stamp(row.at)].filter(Boolean).join(' · ') || '—',
         row.state==='failed' ? 'text-danger' : 'text-body-secondary');
