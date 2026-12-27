@@ -2,5 +2,6 @@ services:
   test:
     volumes:
       - ./drill130.php:/transfer.php:ro
+      - ./monitor140.php:/monitor140.php:ro
     environment:
       OCN_DRILL_TEST: disposable

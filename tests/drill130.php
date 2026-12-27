@@ -120,11 +120,19 @@ putenv('OCN_CLONE_SEED_ID='.$seed['id']);
 putenv('OCN_CLONE_SEED_SHA256='.$seed['sha256']);
 echo "PASS refused missing key, incompatible seed and unavailable isolation; cleaned up failed startup\n";
 $variant = getenv('TRANSFER_VARIANT');
-$result = cli130($run,$input,true,$kit);
+$scheduled = ['transfer','scheduled-drill','--tested'];
+putenv('OCN_TRANSFER_HOST=127.0.0.1');
+cli130($scheduled,$input,false,$kit,'isolation');
+putenv('OCN_TRANSFER_HOST=localhost');
+$result = cli130($scheduled,$input,true,$kit);
+check130(cli130($scheduled,$input,true,$kit)['state']==='skipped','interval');
+echo "PASS scheduled failure, recovery and duplicate suppression\n";
 check130($result['state']==='passed' && $result['catalog'] && $result['admin_form'] && $result['cleanup']
     && $result['product_search']==='passed' && $result['variant'] === $variant && $result['restore']
     && $result['files'] > 3000 && $result['tables'] > 150,'drill');
 check130(!file_exists('/tmp/source-ran') && count(scandir('/tmp/release'))===2
     && $db->query("SHOW DATABASES LIKE 'ocndrill%'")->fetch_all() === [['ocndrilluntouched']], 'drill cleanup');
 $db->query('SELECT * FROM ocndrilluntouched.sentinel');
+passthru('php /monitor140.php',$monitorExit);
+check130($monitorExit===0,'monitor');
 echo "PASS $variant real import ".$result['tables']." tables, ".$result['files']." files, offline seed storefront, synthetic products, admin login form, source untouched, cleanup\n";

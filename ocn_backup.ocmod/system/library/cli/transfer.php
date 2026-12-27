@@ -32,12 +32,16 @@ try {
         echo json_encode(\OcnBackup\TransferKit::run($argv[2], $pack), JSON_THROW_ON_ERROR), PHP_EOL;
         exit;
     }
-    if ($action === 'drill') {
+    if ($action === 'drill' || $action === 'scheduled-drill') {
         fwrite(STDERR, Notice::text($lang).PHP_EOL);
         Transfer::check(count($argv) === 3 && $argv[2] === '--tested', 'confirmation');
         $request = json_decode(stream_get_contents(STDIN,1048577), true, 8, JSON_THROW_ON_ERROR);
         Transfer::check(is_array($request) && feof(STDIN), 'input');
-        echo json_encode((new Transfer())->drill($request), JSON_THROW_ON_ERROR), PHP_EOL;
+        require_once dirname(__DIR__).'/monitor.php';
+        $transfer = new Transfer();
+        $result = $action === 'drill' ? $transfer->drill($request)
+            : \OcnBackup\Monitor::scheduled($transfer,$request,(int)filter_var(getenv('OCN_DRILL_HOURS') === false ? 168 : getenv('OCN_DRILL_HOURS'), FILTER_VALIDATE_INT));
+        echo json_encode($result, JSON_THROW_ON_ERROR), PHP_EOL;
         exit;
     }
     if ($action === 'serve') {

@@ -48,7 +48,10 @@ try {
     $engine = \OcnBackup\Runtime::open((string)getenv('OCN_WEBROOT'), (string)getenv('OCN_DB_HOST'),
         (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'), $schema, $prefix);
     $options = json_decode(getenv('OCN_OPTIONS') ?: '{}', true, 32, JSON_THROW_ON_ERROR);
+    require_once __DIR__.'/library/monitor.php';
     $result = match ($action) {
+        'monitor' => \OcnBackup\Monitor::report($engine->overview()),
+        'chain' => $engine->chain($argv[4]),
         'preview' => $engine->preview($argv[4] ?? 'database', array_slice($argv, 5), $options),
         'start', 'create' => $engine->start($argv[4] ?? 'database', array_slice($argv, 5), $options),
         'step' => $engine->step($argv[4], (int)$argv[5]),
