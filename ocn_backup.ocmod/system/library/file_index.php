@@ -7,6 +7,8 @@ namespace OcnBackup;
 trait FileIndex {
     // Only valid for this capture in this process. Never trust a saved tree hash.
     private ?array $pendingTree = null;
+    // Cache exact path classification only. Never cache lstat, size or content.
+    private array $selectedPaths = [];
 
     private static function addLeaf(\HashContext $tree, string $name, array $entry): void {
         hash_update($tree, implode("\0", [$name, $entry['group'], $entry['bytes'], $entry['sha256']]) . "\0");
@@ -91,6 +93,8 @@ trait FileIndex {
 
     public function capture(string $id, array $groups, string $parent = '', ?callable $progress = null): array {
         $this->pendingTree = null;
+        $this->selectedPaths = [];
+        $pathBudget = 3145728;
         $tree = hash_init('sha256');
         $directory = $this->directory($id, true);
         self::check(self::canonical(dirname($directory)) && !is_link($directory));
@@ -129,6 +133,10 @@ trait FileIndex {
                 } else {
                     [$file, $entry, $data] = $actual;
                     $group = $entry['group'];
+                    if (PHP_OS_FAMILY === 'Linux' && $pathBudget > 0
+                        && ($pathBudget -= strlen($name) + 128) >= 0) {
+                        $this->selectedPaths[$name] = $group;
+                    }
                     $count++;
                     $bytes += $entry['bytes'];
                     $groups[$group]['count']++;

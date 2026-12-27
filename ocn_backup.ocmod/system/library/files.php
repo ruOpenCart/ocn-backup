@@ -81,6 +81,15 @@ final class Files {
             }
             $file = $directory . DIRECTORY_SEPARATOR . $name;
             $path = "$base/$name";
+            // An exact match was already validated, selected and classified in
+            // this capture. Parent directories are always checked on traversal.
+            if ($frozen && isset($this->selectedPaths[$path])) {
+                clearstatcache(false, $file);
+                $info = lstat($file);
+                self::check($info !== false && ($info['mode'] & 0170000) === 0100000 && $info['nlink'] === 1);
+                yield $path => [$file, $this->selectedPaths[$path], $info['size']];
+                continue;
+            }
             self::validate($path);
             if ($file === $this->vault || $file === $this->storage
                 || in_array(strtolower($name), ['.git', 'node_modules'], true)
