@@ -1,4 +1,4 @@
-# Автономный мастер OCN Backup 1.4.0-beta.1
+# Автономный мастер OCN Backup 1.4.0
 
 [Выбор состава](screens/rescue140-choose.png) · [Проверка цели](screens/rescue140-review.png) · [Подготовка прав](TRANSFER.md) · [Экспорт и ключи](VAULT.md)
 
