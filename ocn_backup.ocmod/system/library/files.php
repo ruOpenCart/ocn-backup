@@ -151,6 +151,26 @@ final class Files {
         return $digest;
     }
 
+    private static function requireSpace(string $directory, int $remaining): void {
+        // A mount can temporarily fail statvfs. Never proceed on an unknown capacity.
+        for ($attempt = 0; $attempt < 4; ++$attempt) {
+            if ($attempt) {
+                usleep(50000 * $attempt);
+                self::check(self::canonical($directory) && is_dir($directory));
+            }
+            set_error_handler(static fn(): bool => true, E_WARNING);
+            try {
+                $available = disk_free_space($directory);
+            } finally {
+                restore_error_handler();
+            }
+            if ($available === false) continue;
+            if ($available < $remaining + 16777216) throw new RuntimeException('disk');
+            return;
+        }
+        throw new RuntimeException('files');
+    }
+
     private static function copy(string $file, string $dest, array $entry, bool $resume = false): int {
         self::check(self::canonical($file) && self::canonical(dirname($dest)));
         $in = fopen($file,'rb');
@@ -170,13 +190,13 @@ final class Files {
                 self::check(fseek($in,$skip) === 0);
             }
             $remaining = $entry['bytes'] - $skip;
-            if (disk_free_space(dirname($dest)) < $remaining + 16777216) throw new RuntimeException('disk');
+            self::requireSpace(dirname($dest), $remaining);
             $out = fopen($dest,$skip ? 'ab' : 'xb');
             try {
                 self::check(fstat($out)['nlink'] === 1 && chmod($dest,0600));
                 while ($remaining > 0) {
-                    if ($remaining % 67108864 < 1048576 && disk_free_space(dirname($dest)) < $remaining + 16777216) {
-                        throw new RuntimeException('disk');
+                    if ($remaining % 67108864 < 1048576) {
+                        self::requireSpace(dirname($dest), $remaining);
                     }
                     $chunk = min(1048576,$remaining);
                     self::check(stream_copy_to_stream($in,$out,$chunk) === $chunk);
