@@ -9,5 +9,5 @@ services:
       OCN_WEBROOT: /var/www/html
     volumes:
       - ./screens/stock.tar:/core.tar:ro
-      - ./screens/1.3.0-beta.1/ocn_backup.ocmod.zip:/beta.zip:ro
+      - ./screens/1.3.0-rc.1/ocn_backup.ocmod.zip:/beta.zip:ro
       - ./endurance.php:/tests/endurance.php:ro
