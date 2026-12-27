@@ -101,4 +101,34 @@ try {
 } catch (RuntimeException $e) {
     expectRule($e->getMessage() === 'last', 'unexpected refusal');
 }
+// The other copy may vanish after trashing but before final purge.
+$new = $db->scheduled('database', static function () {},time()+86400);
+$db->delete($last['id'],true);
+$dir = '/var/www/vault/'.$new['id'];
+expectRule(rename($dir,$dir.'.offline'),'simulate missing storage');
+try {
+    try {
+        $db->recycleAction($last['id'],$last['sha256'],true);
+        throw new LogicException('Purged final automatic copy');
+    } catch (RuntimeException $e) {
+        expectRule($e->getMessage()==='last','unexpected purge error');
+    }
+    $db->recycleAction($last['id'],$last['sha256'],false);
+} finally {
+    expectRule(rename($dir.'.offline',$dir),'return storage');
+}
+echo "PASS final purge revalidates remaining automatic points, undo available\n";
+foreach (['dispatch','destinations'] as $name) {
+    $lock=fopen('/var/www/vault/.'.$name.'.lock','c');
+    expectRule(flock($lock,LOCK_EX|LOCK_NB),'lock');
+    try {
+        $db->whileIdle(static function () { throw new LogicException('Updated during dispatch'); });
+        throw new LogicException('Unexpected update');
+    } catch (RuntimeException $e) {
+        expectRule($e->getMessage()==='busy','wrong update refusal');
+    } finally {
+        fclose($lock);
+    }
+}
+echo "PASS update denied during dispatch and destination changes\n";
 echo "PASS rotation retained the protected point, expired lease, protected final automatic backup\n";

@@ -9,4 +9,5 @@ services:
     volumes:
       - ../ocn_backup.ocmod:/opt/module:ro
       - ./rules130.php:/rules130.php:ro
+      - ./quiet130.php:/quiet130.php:ro
       - ./screens/stock.tar:/core.tar:ro

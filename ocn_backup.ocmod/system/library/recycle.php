@@ -50,6 +50,10 @@ trait Recycle {
             $trash = "$this->vault/.trash-$id";
             foreach ([$stage, $final] as $path) $this->requireTrue(!is_link($path) && !file_exists($path));
             $index = $this->load('.automatic.json') ?? [];
+            if ($purge) {
+                $this->requireTrue(!$this->cloudPending($id), 'busy');
+                if (isset($index[$id])) $this->protectLast($id, $index);
+            }
             $this->requireTrue(rename($trash, $stage));
             try {
                 $verified = $this->verifiedPoint($id, $index[$id] ?? null, true);

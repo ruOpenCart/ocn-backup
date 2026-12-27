@@ -7,6 +7,8 @@ $dc=@('compose','-p',$p,'-f','shop.yaml','-f','rules130.yaml')
 try {
     docker @dc up --pull never -d --wait shop
     if ($LASTEXITCODE) { throw 'setup failed' }
+    docker @dc exec -T --user www-data shop php /quiet130.php
+    if ($LASTEXITCODE) { throw 'writer guard failed' }
     docker @dc exec -T --user www-data shop php /rules130.php
     if ($LASTEXITCODE) { throw 'rules failed' }
 } finally {

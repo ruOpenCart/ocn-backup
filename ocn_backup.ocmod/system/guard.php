@@ -37,11 +37,55 @@ final class Writers {
         if (!flock(self::$lease, LOCK_SH)) {
             throw new \RuntimeException('guard');
         }
+        // Invalidate any optimistic scan *after* joining the shared writer pool.
+        // The final exclusive lease must therefore observe this admission.
+        $path = $dir . '/.scan-active';
+        clearstatcache(true, $path);
+        if (is_file($path) && !is_link($path) && !@unlink($path)) {
+            clearstatcache(true, $path);
+            if (file_exists($path)) throw new \RuntimeException('guard');
+        }
         fclose($gate);
     }
 
     public static function active(string $vault): bool {
         return is_resource(self::$lease) && self::$directory === $vault && getenv('OCN_WRITERS_GUARDED') === '1';
+    }
+
+    // Opt in only after deploying this guard on every writer. An active
+    // request or a single admission during the scan forces the full barrier.
+    public static function pin(callable $verify, callable $pin): mixed {
+        $ticket = null;
+        $path = self::$directory . '/.scan-active';
+        if (!self::$paused && PHP_OS_FAMILY === 'Linux' && getenv('OCN_BACKUP_QUIET_CHECK') === '1') {
+            $gate = self::handle('admission');
+            try {
+                if (flock($gate, LOCK_SH | LOCK_NB)) {
+                    try {
+                        if (flock(self::$lease, LOCK_EX | LOCK_NB)) {
+                            $ticket = fopen($path, 'xb');
+                            if (!$ticket) throw new \RuntimeException('guard');
+                        }
+                    } finally {
+                        if (!flock(self::$lease, LOCK_SH)) throw new \RuntimeException('guard');
+                    }
+                }
+            } finally {
+                fclose($gate);
+            }
+        }
+        try {
+            if ($ticket) $verify(false);
+            return self::pause(static function () use ($ticket, $verify, $pin) {
+                if (!$ticket || fstat($ticket)['nlink'] !== 1) $verify(true);
+                return $pin();
+            });
+        } finally {
+            if ($ticket) {
+                if (fstat($ticket)['nlink'] === 1) @unlink($path);
+                fclose($ticket);
+            }
+        }
     }
 
     public static function pause(callable $work): mixed {

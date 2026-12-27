@@ -58,7 +58,7 @@ final class Engine {
     public function whileIdle(callable $update): void {
         require_once __DIR__ . '/cloud.php';
         $this->locked(function () use ($update) {
-            $names = ['.vault', '.schedule', '.update-point.json', '.console', '.rescue'];
+            $names = ['.vault', '.dispatch', '.destinations', '.schedule', '.update-point.json', '.console', '.rescue'];
             foreach (['mock', 'live'] as $mode) {
                 foreach (Cloud::PROVIDERS as $provider) {
                     $names[] = ".cloud-$mode-$provider";
@@ -380,8 +380,8 @@ final class Engine {
             return $this->snapshot->stage($job, $progress);
         }
         $this->requireTrue($this->guarded());
-        // Pre-copy while the store is live. Verify all files again under the writer
-        // guard before pinning the database view. Any drift aborts the unpublished stage.
+        // Recheck all file hashes before pinning the database view. The optional
+        // quiet scan must be repeated under the barrier after any admission.
         $files = $this->files();
         $stage = "$this->vault/.{$job['id']}";
         $this->requireTrue((is_dir($stage) || mkdir($stage,0700)) && realpath($stage) === $stage && !(fileperms($stage) & 0077));
@@ -389,10 +389,12 @@ final class Engine {
         if ($job['engines'] && !array_diff($job['engines'], ['InnoDB'])) {
             $this->db->query('SET SESSION lock_wait_timeout=15');
             return $this->snapshot->stage($job, $progress, null, static fn(callable $pin) =>
-                Writers::pause(static function () use ($files, $job, $pin) {
-                    $files->unchanged($job['id'], $job['file_manifest']);
-                    return $pin();
-                })
+                method_exists(Writers::class, 'pin') && $job['file_manifest']['count'] >= 10000
+                    ? Writers::pin(static fn(bool $frozen) => $files->unchanged($job['id'], $job['file_manifest'], true, $frozen), $pin)
+                    : Writers::pause(static function () use ($files, $job, $pin) {
+                        $files->unchanged($job['id'], $job['file_manifest']);
+                        return $pin();
+                    })
             );
         }
         $job['locked'] = true;
@@ -642,7 +644,19 @@ final class Engine {
         });
     }
 
-    public function restore(string $id, string $digest): array {
+    public function restore(string $id, string $digest, ?string $source = null): array {
+        if ($source !== null) {
+            $selected = $this->db->query('SELECT DATABASE()')->fetch_row()[0];
+            $this->requireTrue($selected === getenv('OCN_RESTORE_DATABASE') && strcasecmp($source, $selected) !== 0);
+            $access = $this->db->prepare('SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?');
+            try {
+                $access->execute([$source]);
+                $access->store_result();
+                $this->requireTrue($access->num_rows === 0);
+            } finally {
+                $access->close();
+            }
+        }
         return $this->action($id, 'restore', function () use ($id, $digest) {
             $meta = $this->metadata($id);
             $this->requireTrue(hash_equals($meta['sha256'], $digest) && ($meta['structure'] ?? true));

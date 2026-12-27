@@ -169,13 +169,13 @@ trait FileIndex {
         return $files;
     }
 
-    public function unchanged(string $id, array $files, bool $staged = true): void {
+    public function unchanged(string $id, array $files, bool $staged = true, bool $frozen = true): void {
         if ($staged && $this->pendingTree && $id === $this->pendingTree[0] && $files === $this->pendingTree[1]) {
             $path = dirname($this->directory($id, true)) . DIRECTORY_SEPARATOR . 'files.ndjson';
             self::check(self::digest($path) === $files['index']['sha256'] && filesize($path) === $files['index']['bytes']);
             $tree = hash_init('sha256');
             foreach (['web'=>$this->root, 'storage'=>$this->storage] as $base=>$directory) {
-                foreach ($this->walk($directory, $base, $files['groups'], true) as $name=>[$file, $group]) {
+                foreach ($this->walk($directory, $base, $files['groups'], $frozen) as $name=>[$file, $group]) {
                     $size = filesize($file);
                     $digest = hash_file('sha256', $file);
                     self::check(is_int($size) && is_string($digest));
