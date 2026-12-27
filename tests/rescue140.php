@@ -6,6 +6,35 @@ $split = strpos($fixture, '$focused =');
 if (!$split) exit(3);
 file_put_contents('/tmp/seed.php',substr($fixture,0,$split));
 require '/tmp/seed.php';
+require_once '/package/system/library/vault.php';
+foreach (['sourcekeys','targetkeys','portable','landing'] as $name) verify(mkdir('/tmp/'.$name,0700),'vault dir');
+putenv('OCN_VAULT_KEYS=/tmp/sourcekeys');
+putenv('OCN_VAULT_KIT=/tmp/portable');
+$sourceVault = new OcnBackup\Vault($engine);
+$sourceVault->run('keygen','','','',true);
+$id = $first['id'];
+$digest = $first['sha256'];
+$sourceVault->run('seal','',$id,$digest,true);
+$archive = ".vault-$id.enc";
+verify(copy("/tmp/transfer-vault/$archive","/tmp/landing/$archive"),'handoff');
+putenv('OCN_VAULT_KEYS=/tmp/targetkeys');
+putenv('OCN_BACKUP_DIR=/tmp/landing');
+target('receiving');
+$targetEngine = OcnBackup\Runtime::open(getcwd(),'localhost',3306,'receiving',$targetPass,'receiving','oc_');
+$targetVault = new OcnBackup\Vault($targetEngine);
+$targetVault->run('restore-key','','','',true);
+$validKey = file_get_contents('/tmp/targetkeys/vault.key');
+file_put_contents('/tmp/targetkeys/vault.key',random_bytes(32));
+try {
+    $targetVault->run('open','',$id,$digest,true);
+    throw new LogicException('wrong key accepted');
+} catch (RuntimeException $e) {
+    verify(!is_dir("/tmp/landing/$id"), 'partial publish');
+}
+file_put_contents('/tmp/targetkeys/vault.key',$validKey);
+$targetVault->run('verify','',$id,$digest,false);
+$targetVault->run('open','',$id,$digest,true);
+echo "PASS encrypted handoff, independent key, wrong key rejected, verified import\n";
 putenv('OCN_RESCUE_ID='.$first['id']);
 putenv('OCN_RESCUE_SHA256='.$first['sha256']);
 function page(array $post=[], int $status=200): string {
