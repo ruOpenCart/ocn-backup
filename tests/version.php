@@ -77,3 +77,19 @@ foreach ($meta['tables'] as $name=>$table) {
     expectVersion((int)$probe->query("SELECT COUNT(*) FROM probe.`$name`")->fetch_row()[0] === $table['rows'],'Row count');
 }
 echo 'PASS local update, installer ZIP and files, schedule, permissions, cron, restored ',count($meta['tables']),' tables, ',$files," hashes\n";
+// Run the installed CLI with the disposable installation's credentials in
+// the child environment. Never include credentials in argv or test logs.
+$env = array_replace(getenv(), [
+    'OCN_WEBROOT'=>getcwd(), 'OCN_DB_HOST'=>DB_HOSTNAME, 'OCN_DB_PORT'=>(string)DB_PORT,
+    'OCN_DB_USER'=>DB_USERNAME,'OCN_DB_PASSWORD'=>DB_PASSWORD
+]);
+$process = proc_open([PHP_BINARY,DIR_EXTENSION.'ocn_backup/system/backup.php','monitor',DB_DATABASE,DB_PREFIX],
+    [['file','/dev/null','r'],['pipe','w'],['file','/dev/null','w']],$pipes,null,$env);
+expectVersion(is_resource($process),'start report');
+$raw = stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+expectVersion(proc_close($process)===0,'report status');
+$report = json_decode($raw,true,4,JSON_THROW_ON_ERROR);
+expectVersion(array_keys($report)===['at','backup','startup','tested','free','failed'] && $report['free']>0
+    && $report['backup']>0 && $report['startup']==='unknown' && !$report['failed'],'report content');
+echo "PASS CLI monitoring report after upgrade, six fields without credentials\n";
