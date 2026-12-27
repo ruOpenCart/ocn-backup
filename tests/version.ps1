@@ -18,7 +18,7 @@ function Invoke-VersionCompose {
 Push-Location $PSScriptRoot
 try {
     $env:VERSION_FROM = if ($FromBeta) {'1.2.0-beta.1'} elseif ($FromAlpha) {'1.2.0-alpha.1'} else {'1.1.0'}
-    $original = if ($FromBeta) {'screens/1.2.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha) {'screens/1.2.0-alpha.1/ocn_backup.ocmod.zip'} else {'../ocn_backup.ocmod.zip'}
+    $original = if ($FromBeta) {'screens/1.2.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha) {'screens/1.2.0-alpha.1/ocn_backup.ocmod.zip'} else {'screens/1.1.0/ocn_backup.ocmod.zip'}
     $digest = if ($FromBeta) {'ab1b6effe89754586e16e7a83b5e7ea0c8e233205ff7e5141a57076ddfa46a8e'} elseif ($FromAlpha) {'b4b4bffe6ed86b37f4b5f265a6d8a15d4b4598328372786a9474453ff585432f'} else {'3972d063cea784acdd463702ee5b8ace45c92fa9bb90b4cf71c74cfd19bdf859'}
     if ((Get-FileHash $original).Hash -ne $digest) {throw "Expected original $env:VERSION_FROM package"}
     Write-Output "Candidate $((Get-FileHash screens/ocn_backup.ocmod.zip).Hash)"

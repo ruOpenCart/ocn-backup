@@ -1,0 +1,7 @@
+services:
+  shop:
+    environment:
+      OCN_DAY_TEST: disposable
+    volumes:
+      - ./day120.php:/tests/day120.php:ro
+      - ./soak.php:/tests/soak.php:ro
