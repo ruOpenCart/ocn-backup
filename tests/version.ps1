@@ -1,5 +1,5 @@
 param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',
-      [string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$FromAlpha,[switch]$FromBeta,[switch]$FromAlpha130,[switch]$FromBeta130,[switch]$FromAlpha140,[switch]$FromBeta140)
+      [string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$FromAlpha,[switch]$FromBeta,[switch]$FromAlpha130,[switch]$FromBeta130,[switch]$FromAlpha140,[switch]$FromBeta140,[switch]$FromRc140)
 $ErrorActionPreference='Stop'
 $env:ACCEPT_DB=if($Engine -eq 'mysql'){'mysql:8.4'}else{'mariadb:11.4'}
 $env:ACCEPT_PHP=$Php
@@ -20,7 +20,11 @@ try {
     $env:VERSION_FROM = if ($FromBeta130) {'1.3.0-beta.1'} elseif ($FromAlpha130) {'1.3.0-alpha.1'} elseif ($FromBeta) {'1.2.0-beta.1'} elseif ($FromAlpha) {'1.2.0-alpha.1'} else {'1.3.0'}
     $original = if ($FromBeta130) {'screens/1.3.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha130) {'screens/1.3.0-alpha.1/ocn_backup.ocmod.zip'} elseif ($FromBeta) {'screens/1.2.0-beta.1/ocn_backup.ocmod.zip'} elseif ($FromAlpha) {'screens/1.2.0-alpha.1/ocn_backup.ocmod.zip'} else {'screens/1.3.0/ocn_backup.ocmod.zip'}
     $digest = if ($FromBeta130) {'6f99a96de1685a96205bf7ffdd569495282bbb4cb313d254e8a9e7b0155896bb'} elseif ($FromAlpha130) {'4fc524e688319e75e7506ee432826d04a189c89ecf59105a5c9634fb3f3bc4c0'} elseif ($FromBeta) {'ab1b6effe89754586e16e7a83b5e7ea0c8e233205ff7e5141a57076ddfa46a8e'} elseif ($FromAlpha) {'b4b4bffe6ed86b37f4b5f265a6d8a15d4b4598328372786a9474453ff585432f'} else {'dfcc0aaf137dcacac3fb7fc6fc9a0660dab123c7fee71e071996a30fcecaf3f4'}
-    if ($FromBeta140) {
+    if ($FromRc140) {
+        $env:VERSION_FROM='1.4.0-rc.1'
+        $original='screens/1.4.0-rc.1/ocn_backup.ocmod.zip'
+        $digest='407775adcd5dd1fa6d08309d2e68de671e39a8058df08f7dfeb937293de4fcae'
+    } elseif ($FromBeta140) {
         $env:VERSION_FROM='1.4.0-beta.1'
         $original='screens/1.4.0-beta.1/ocn_backup.ocmod.zip'
         $digest='4a3b420cc5d10e8af1ab959d3b477751d18c69fdcb63b74f34f42dac684ef469'
