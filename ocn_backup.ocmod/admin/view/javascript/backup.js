@@ -767,6 +767,7 @@
 
   async function refresh() {
     const state = await request('status');
+    document.dispatchEvent(new CustomEvent('bk-summary',{detail:state}));
     showCloud(state.cloud);
     showCloudQueue(state.cloud?.queue, state.copies, state.schedule, state.cloud?.providers);
     el('tab-cloud').hidden = !state.cloud;
@@ -795,6 +796,10 @@
       summary.append(node('small', t.digest), node('code', copy.sha256));
       const actions = node('div');
       actions.append(el('actions').content.cloneNode(true));
+      if (state.holds?.[copy.id]) {
+        actions.querySelector('[data-action="delete"]')?.remove();
+        summary.append(node('small', '🔒 ' + new Date(state.holds[copy.id]*1000).toISOString().slice(0,19).replace('T',' ')+' UTC'));
+      }
       if (state.copies.some(child => child.parent === copy.id)) {
         actions.querySelector('[data-action="delete"]')?.remove();
         summary.append(node('small', t.needed));
@@ -946,7 +951,17 @@
       form.remove();
       return;
     }
-    if (action === 'delete' && !confirm(t.confirm_delete + '\n' + id)) return;
+    if (action === 'protect') {
+      const days=prompt(t.units.startsWith('B') ? 'Protect from deletion for how many days? 1, 7, 30 or 90. Protection cannot be shortened.' : 'На сколько дней запретить удаление? 1, 7, 30 или 90. Сократить срок нельзя.', '7');
+      if (days===null) return;
+      if (!['1','7','30','90'].includes(days)) return error(t.fail);
+      try {
+        await request('protect',{id,days,digest:catalogCopies.find(c=>c.id===id).sha256,tested:'1'});
+        await refresh();
+      } catch (e) { error(e.message); }
+      return;
+    }
+    if (action === 'delete' && !confirm(t.confirm_recycle + '\n' + id)) return;
     const digest = action === 'restore' ? prompt(el('rotation-risk').textContent + '\n\n' + t.confirm_restore + '\n' + id)?.trim() : '';
     if (action === 'restore' && !digest) return;
     busy = true;
@@ -1384,6 +1399,7 @@
       }
     }
   }
+  document.dispatchEvent(new CustomEvent('bk-ready',{detail:{api:request,refresh,ru:!t.units.startsWith('B'),t,size,error}}));
   setupVersion();
   perform('status');
 })();

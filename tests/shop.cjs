@@ -87,7 +87,7 @@ async function run(browser) {
   const read = await login(observer,'observer');
   await observer.goto(read(route));
   const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
-  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','transfer_items']) {
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','transfer_items','protect','undo','purge','rules','destinations']) {
     const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
     assert.equal(res.status(),403);
   }
@@ -210,6 +210,12 @@ async function run(browser) {
       assert.doesNotMatch(await page.locator('#bk-schedule').innerText(),/undefined|user_token|login_token|probe-secret/);
       await page.evaluate(()=>document.fonts.ready);
       await page.locator('#bk-schedule').screenshot({path:'screens/'+phase+'-'+process.env.ACCEPT_RUN+'-'+lang+'.png'});
+      if(await page.locator('#bk-tab-overview').count()){
+        await openTab('overview');
+        await page.locator('.bk-bars').first().waitFor({timeout:5000});
+        await root.screenshot({path:'screens/overview-'+phase+'-'+process.env.ACCEPT_RUN+'-'+lang+'.png'});
+        await openTab('schedule');
+      }
       await page.setViewportSize({width:390,height:844});
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.setViewportSize({width:1440,height:1024});
@@ -283,6 +289,18 @@ async function run(browser) {
     await page.context().addCookies([{name:'language',value:'en-gb',url:'http://shop/'}]);
     await page.reload();
     console.log('PASS hosting diagnostics before changes');
+  }
+  const alpha = (await root.locator('#bk-tab-overview').count()) > 0;
+  if(alpha){
+    phase='alpha dashboard';
+    const dash=await page.request.get(url('common/dashboard'));
+    assert.ok((await dash.text()).includes('ocn-backup-widget'),'missing widget');
+    assert.equal(await page.locator('#bk-tab-overview').getAttribute('aria-selected'),'true');
+    const cfg=await post('rules',{op:'read'});
+    assert.ok(cfg.settings && cfg.revision);
+    await post('rules',{op:'preview',payload:'{}'},409);
+    await post('destinations',{op:'status'});
+    console.log('PASS widget, overview, rule and destination permissions');
   }
   phase = 'preview';
   for (const profile of ['update','database']) assert.equal((await post('preview',{profile})).runnable,true);
@@ -362,6 +380,33 @@ async function run(browser) {
   await page.context().addCookies([{name:'language',value:'ru-ru',url:'http://shop/'}]);
   await page.reload();
   await page.waitForSelector('#bk-copies details',{state:'attached'});
+  if (alpha) {
+    phase='overview';
+    await page.locator('#bk-summary .bk-hero').waitFor();
+    await page.locator('#bk-summary .bk-signal.pass').waitFor({timeout:5000});
+    await shot('overview');
+    await openTab('services');
+    await page.locator('#bk-destinations button').first().waitFor({timeout:5000});
+    await shot('destinations');
+    await openTab('schedule');
+    await page.locator('#bk-rules summary').click();
+    await page.locator('#bk-rules button').first().waitFor({timeout:8000});
+    await page.locator('#bk-rules button').filter({hasText:'Добавить задание'}).click();
+    await page.locator('#bk-rules').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-rules.png'});
+    await page.locator('#bk-rules input[type=checkbox]').last().check();
+    await page.locator('#bk-rules button').filter({hasText:'Сохранить задания'}).click();
+    await page.getByText('Настройки сохранены.',{exact:true}).first().waitFor({timeout:8000});
+    const cfg=await post('rules',{op:'read'});
+    assert.equal(cfg.settings.rules.length,1);
+    const payload=JSON.stringify(cfg.settings);
+    const proof=await post('rules',{op:'preview',payload});
+    const restored=await post('rules',{op:'import',revision:cfg.revision,payload,digest:proof.digest,tested:'1',ocn_risk_ack:'1'});
+    assert.deepEqual(restored.settings,cfg.settings);
+    console.log('PASS rule save, import preview and confirmed import');
+    await openTab('overview');
+    await page.locator('#bk-emergency summary').click();
+    await page.locator('#bk-emergency').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-kit.png'});
+  }
   await openTab('create');
   await page.waitForFunction(()=>Number(document.querySelector('#bk-total').textContent)>100);
   assert.match(await page.locator('h1').innerText(), /Резервные копии/);
@@ -474,6 +519,23 @@ async function run(browser) {
   });
   await page.locator('[data-action=delete]').click();
   await page.waitForFunction(()=>document.querySelector('#bk-amount').textContent==='1');
+  if (alpha) {
+    phase='trash';
+    await page.locator('#bk-trash summary').click();
+    await shot('trash');
+    assert.equal((await post('status')).trash[0].id,selected.id);
+    await post('undo',{id:selected.id,digest:'0'.repeat(64),tested:'1'},409);
+    await post('undo',{id:selected.id,digest:selected.sha256,tested:'1'});
+    assert.equal((await post('status')).copies.length,2);
+    await post('delete',{id:selected.id,tested:'1'});
+    await post('purge',{id:selected.id,digest:selected.sha256},403);
+    await post('purge',{id:selected.id,digest:selected.sha256,tested:'1'});
+    assert.equal((await post('status')).trash.length,0);
+    const hold=await post('protect',{id:copy.id,digest:copy.sha256,days:'7',tested:'1'});
+    assert.equal((await post('protect',{id:copy.id,digest:copy.sha256,days:'1',tested:'1'})).until,hold.until);
+    await post('delete',{id:copy.id,tested:'1'},409);
+    console.log('PASS verified undo, purge, lock and no shortening');
+  }
   await page.context().addCookies([{name:'language',value:'en-gb',url:'http://shop/'}]);
   await page.reload();
   await openTab('copies');
@@ -486,6 +548,18 @@ async function run(browser) {
   await shot('en-dark');
   await openTab('copies');
   await shot('calendar-dark');
+  if(alpha) {
+    await openTab('overview');
+    await shot('overview-dark');
+    await page.setViewportSize({width:390,height:844});
+    for(const tab of ['overview','services','schedule']){
+      await openTab(tab);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),tab);
+      if(tab==='overview') await shot('overview-mobile');
+    }
+    await page.setViewportSize({width:1440,height:1024});
+    await openTab('copies');
+  }
   await transfer.click();
   await page.selectOption('#bk-xfer-mode','clone');
   assert.match(await page.locator('#bk-clone-check').innerText(),/Before cloning/);
@@ -513,6 +587,7 @@ async function run(browser) {
   const removed = await request.post(uninstallUrl,{form:{ocn_risk_ack:'1',ocn_keep:'1'}});
   assert.ok((await removed.json()).success);
   await post('start', {}, 403);
+  if(alpha) assert.ok(!(await (await page.request.get(url('common/dashboard'))).text()).includes('ocn-backup-widget'));
   assert.deepEqual(errors, []);
   console.log('PASS uninstall, revoked create');
 }

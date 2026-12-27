@@ -29,6 +29,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         $this->load->model('extension/ocn_backup/kit/setup');
         $this->model_extension_ocn_backup_kit_setup->install();
         $this->historyEvents();
+        $this->widgetEvent();
         $this->load->model('setting/cron');
         $this->model_setting_cron->deleteCronByCode('ocn_backup');
         $this->model_setting_cron->addCron('ocn_backup', 'OCN Backup', 'minute', 'extension/ocn_backup/cron/backup', false);
@@ -47,6 +48,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         $this->model_extension_ocn_backup_kit_setup->uninstall();
         $this->load->model('setting/event');
         $this->model_setting_event->deleteEventByCode(self::AUTO_EVENT);
+        $this->model_setting_event->deleteEventByCode(self::WIDGET);
         $this->load->model('setting/cron');
         $this->model_setting_cron->deleteCronByCode('ocn_backup');
         $this->load->model('user/user_group');
@@ -54,6 +56,46 @@ final class Backup extends \Opencart\System\Engine\Controller {
             foreach (self::RIGHTS as $right) {
                 $this->model_user_user_group->removePermission((int)$group['user_group_id'], 'modify', self::PERMISSION . $right);
             }
+        }
+    }
+
+    private const WIDGET = 'ocn_backup_widget';
+
+    private function widgetEvent(): void {
+        $this->load->model('setting/event');
+        if (!$this->model_setting_event->getEventByCode(self::WIDGET)) {
+            $this->model_setting_event->addEvent([
+                'code'=>self::WIDGET, 'description'=>'OCN Backup',
+                'trigger'=>'admin/view/common/dashboard/before', 'action'=>self::ROUTE.'.widget',
+                'status'=>1, 'sort_order'=>10
+            ]);
+        }
+    }
+
+    public function widget(string &$route, array &$data): void {
+        if ($route !== 'common/dashboard' || !$this->user->isLogged()
+            || !$this->user->hasPermission('access', self::ROUTE) || !isset($data['rows'])) return;
+        try {
+            $this->load->language(self::ROUTE);
+            $t = json_decode($this->language->get('backup_ui'), true, 512, JSON_THROW_ON_ERROR);
+            $state = 'unavailable';
+            $stamp = '';
+            try {
+                $engine = Runtime::open(dirname(DIR_APPLICATION), DB_HOSTNAME, (int)DB_PORT, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PREFIX);
+                $copies = $engine->status()['copies'];
+                $s = (new Schedule($engine))->status();
+                $this->load->model('setting/cron');
+                $cron = $this->model_setting_cron->getCronByCode('ocn_backup');
+                $state = !$copies ? 'empty' : (empty($cron['status']) ? 'off' : ($s['cron_state'] ?? 'waiting'));
+                if ($copies) $stamp = gmdate('Y-m-d H:i', strtotime($copies[0]['completed'])) . ' UTC';
+            } catch (\Throwable) {}
+            $link = $this->url->link(self::ROUTE, 'user_token=' . $this->session->data['user_token']);
+            $html = $this->load->view('extension/ocn_backup/module/widget', [
+                'stamp'=>$stamp, 'label'=>$t['cron_'.$state], 'link'=>$link, 'title'=>$t['tab_overview']
+            ]);
+            array_unshift($data['rows'], [['width'=>12, 'output'=>$html]]);
+        } catch (\Throwable) {
+            error_log('OCN Backup widget unavailable');
         }
     }
 
@@ -216,7 +258,10 @@ final class Backup extends \Opencart\System\Engine\Controller {
 
     public function index(): void {
         // Finish setup after an in-place update from an older version.
-        if ($this->mayInstall()) $this->historyEvents();
+        if ($this->mayInstall()) {
+            $this->historyEvents();
+            $this->widgetEvent();
+        }
         $this->load->language(self::ROUTE);
         $title = $this->language->get('heading_title');
         $this->document->setTitle($title);
@@ -437,6 +482,9 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'cloud_authorize', 'cloud_exchange', 'cloud_list', 'cloud_upload', 'cloud_resume',
             'cloud_download', 'cloud_configure' => 'cloud',
             'schedule', 'acknowledge' => 'schedule',
+            'rules' => $this->allowed('restore') ? 'schedule' : null,
+            'destinations' => $this->allowed('cloud') && $this->allowed('download') ? 'schedule' : null,
+            'protect', 'undo', 'purge' => 'delete',
             'history', 'capture', 'changes', 'diff' => 'history',
             'compare' => 'download',
             'transfer_items' => $this->allowed('restore') ? 'download' : null,
@@ -446,7 +494,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         };
         if ($right === null || ($right && !$this->allowed($right)) || ($action === 'restore' && !$this->trial())
             || ($action === 'schedule' && array_key_exists('probe_days', $post) && !$this->allowed('restore'))
-            || (($action === 'delete' || ($action === 'schedule' && ($post['enabled'] ?? '') === '1'))
+            || ((in_array($action, ['delete','protect','undo','purge'], true) || ($action === 'schedule' && ($post['enabled'] ?? '') === '1'))
                 && ($post['tested'] ?? '') !== '1')) {
             $this->reject('error_permission');
             return;
@@ -499,12 +547,18 @@ final class Backup extends \Opencart\System\Engine\Controller {
             if ($action === 'schedule' && !$this->allowed('restore') && ($post['enabled'] ?? '') === '1') {
                 $this->load->model('setting/cron');
                 $cron = $this->model_setting_cron->getCronByCode('ocn_backup');
-                if (empty($cron['status']) && $schedule->status()['probe_days']) {
+                $saved = $schedule->status();
+                if (empty($cron['status']) && ($saved['probe_days'] || $saved['rules'] || $saved['report'])) {
                     $this->reject('error_permission');
                     return;
                 }
             }
+            if ($action === 'destinations') require_once DIR_EXTENSION . 'ocn_backup/system/library/destinations.php';
             $result = match ($action) {
+                'rules' => $schedule->rules($post),
+                'destinations' => \OcnBackup\Destinations::api($engine, $post),
+                'protect' => $engine->protect($id, $post['digest'] ?? '', (int)($post['days'] ?? 0)),
+                'undo', 'purge' => $engine->recycleAction($id, $post['digest'] ?? '', $action === 'purge'),
                 'history' => $history->status(),
                 'capture' => $history->capture(($post['git'] ?? '') === '1'),
                 'changes' => $history->changes($id, $post['base'] ?? ''),
@@ -517,7 +571,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'compare' => $engine->compare($post['base'] ?? '', $id, $post['base_digest'] ?? '', $post['digest'] ?? ''),
                 'status' => $engine->overview() + ['schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
                 'step' => $engine->step($id, filter_var($post['cursor'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE)),
-                'delete' => $engine->delete($id),
+                'delete' => $engine->delete($id, true),
                 'restore' => $engine->restore($id, $post['digest'] ?? '')
             };
             if (in_array($action, ['schedule', 'status', 'acknowledge'], true)) {
@@ -532,12 +586,18 @@ final class Backup extends \Opencart\System\Engine\Controller {
                     if ($action === 'status') {
                         $result['schedule']['enabled'] = false;
                         $result['schedule']['next'] = null;
+                        $result['schedule']['nearest'] = null;
+                        $result['schedule']['cron_state'] = 'off';
                     } else {
                         $result['enabled'] = false;
                         $result['next'] = null;
                     }
                 }
             }
+            if ($action === 'schedule' || $action === 'acknowledge') {
+                $result += $schedule->status();
+            }
+            if ($action === 'status' && !$this->allowed('delete')) unset($result['trash']);
             if ($action === 'preview' && $profile === 'custom') {
                 $result['related'] = $this->related($selection);
             }

@@ -43,8 +43,8 @@
       <button type="button" class="btn btn-outline-primary btn-sm" id="bk-resume" hidden>{{ t.resume }}</button>
     </section>
     <div class="bk-tabs" role="tablist" aria-label="{{ heading_title|e }}">
-      {% for key, icon in {create:'plus',copies:'box-archive',schedule:'calendar-days',cloud:'cloud',history:'code-branch',log:'clock-rotate-left',wizard:'list-check',version:'circle-info'} %}
-        {% if key != 'history' or can_history %}
+      {% for key, icon in {overview:'gauge-high',create:'plus',copies:'box-archive',schedule:'calendar-days',cloud:'cloud',services:'server',history:'code-branch',log:'clock-rotate-left',wizard:'list-check',version:'circle-info'} %}
+        {% if (key != 'history' or can_history) and (key != 'services' or (can_cloud and can_download and can_schedule)) %}
           <button type="button" role="tab" data-tab="{{ key }}" id="bk-tab-{{ key }}" aria-controls="bk-page-{{ key }}"
                   aria-selected="{{ loop.first ? 'true' : 'false' }}" tabindex="{{ loop.first ? 0 : -1 }}" {% if key == 'schedule' or key == 'cloud' %}hidden{% endif %}>
             <i aria-hidden="true" class="fa-solid fa-{{ icon }}"></i>{{ t['tab_' ~ key] }}{% if key == 'copies' %}<span id="bk-amount"></span>{% endif %}
@@ -52,7 +52,15 @@
         {% endif %}
       {% endfor %}
     </div>
-    <div role="tabpanel" id="bk-page-create" aria-labelledby="bk-tab-create" tabindex="0">
+    <div role="tabpanel" id="bk-page-overview" aria-labelledby="bk-tab-overview" tabindex="0">
+      <div id="bk-summary" aria-live="polite"></div>
+      <div id="bk-charts"></div>
+      {% if can_restore and can_download %}<details id="bk-emergency"></details>{% endif %}
+    </div>
+    {% if can_cloud and can_download and can_schedule %}
+      <div role="tabpanel" id="bk-page-services" aria-labelledby="bk-tab-services" tabindex="0" hidden><div id="bk-destinations"></div></div>
+    {% endif %}
+    <div role="tabpanel" id="bk-page-create" aria-labelledby="bk-tab-create" tabindex="0" hidden>
       <div class="bk-grid">
         <section>
           <h2>{{ t.profile }}</h2>
@@ -169,6 +177,7 @@
           <button class="btn btn-sm btn-outline-primary" type="button" id="bk-clear-date" hidden>{{ t.calendar_all }}</button>
         </div>
         <div id="bk-copies"></div>
+        {% if can_delete %}<details id="bk-trash"><summary>{{ t.bin }} <span id="bk-bin-count"></span></summary><div id="bk-bin-items"></div></details>{% endif %}
         {% if can_restore and not restore_enabled %}<small>{{ t.disabled_restore }}</small>{% endif %}
       </section>
     </div>
@@ -236,6 +245,7 @@
           <div id="bk-schedule-result" role="status"></div>
         </div>
       </details>
+      {% if can_schedule and can_restore %}<div id="bk-rules"></div>{% endif %}
     </div>
     <div role="tabpanel" id="bk-page-cloud" aria-labelledby="bk-tab-cloud" tabindex="0" hidden>
       <details id="bk-cloud" hidden>
@@ -560,9 +570,12 @@
       {% if can_download and can_restore %}<button type="button" class="btn btn-outline-primary btn-sm" data-action="transfer"><i class="fa-solid fa-list-check"></i>{{ t.transfer_start }}</button>{% endif %}
       {% if can_download %}<button type="button" class="btn btn-outline-primary btn-sm" data-action="download"><i class="fa-solid fa-download"></i> SQL</button>{% endif %}
       {% if can_restore and restore_enabled %}<button type="button" class="btn btn-outline-secondary btn-sm" data-action="restore">{{ t.restore }}</button>{% endif %}
-      {% if can_delete %}<button type="button" class="btn btn-outline-danger btn-sm" data-action="delete" aria-label="{{ t.delete }}" title="{{ t.delete }}"><i class="fa-solid fa-trash-can"></i></button>{% endif %}
+      {% if can_delete %}<button type="button" class="btn btn-outline-secondary btn-sm" data-action="protect"><i class="fa-solid fa-lock"></i> {{ t.protect }}</button><button type="button" class="btn btn-outline-danger btn-sm" data-action="delete" aria-label="{{ t.recycle }}" title="{{ t.recycle }}"><i class="fa-solid fa-trash-can"></i></button>{% endif %}
     </template>
   </div>
+  {% for bundle in ['overview','rules','destinations'] %}
+    <script src="../extension/ocn_backup/admin/view/javascript/{{ bundle }}.js?v={{ version|url_encode }}"></script>
+  {% endfor %}
   <script src="../extension/ocn_backup/admin/view/javascript/backup.js?v={{ version|url_encode }}&amp;ui=13"></script>
 </div>
 {{ footer }}
