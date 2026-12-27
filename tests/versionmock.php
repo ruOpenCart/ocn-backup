@@ -20,9 +20,9 @@ function curl_exec(object $handle): bool {
     $archive = '/tmp/fixture.zip';
     $bytes = match ($handle->url) {
         'https://api.github.com/repos/ruOpenCart/ocn-backup/releases?per_page=100' =>
-            json_encode([['tag_name'=>'v1.4.0-beta.1','draft'=>false,'prerelease'=>true,
+            json_encode([['tag_name'=>'v1.4.0-rc.1','draft'=>false,'prerelease'=>true,
                 'assets'=>[['name'=>'ocn_backup.ocmod.zip','state'=>'uploaded','digest'=>'sha256:'.hash_file('sha256',$archive)]]]], JSON_THROW_ON_ERROR),
-        'https://github.com/ruOpenCart/ocn-backup/releases/download/v1.4.0-beta.1/ocn_backup.ocmod.zip' => file_get_contents($archive),
+        'https://github.com/ruOpenCart/ocn-backup/releases/download/v1.4.0-rc.1/ocn_backup.ocmod.zip' => file_get_contents($archive),
         default => throw new \LogicException('Unexpected release request')
     };
     file_put_contents('/tmp/release-requests',str_starts_with($handle->url,'https://api.')?'C':'D',FILE_APPEND | LOCK_EX);
