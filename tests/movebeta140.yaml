@@ -1,0 +1,107 @@
+# Two private UNIX sockets. Only encrypted bytes traverse the internal bridge.
+x-db: &db
+  image: ${MOVE_DB_IMAGE:-mariadb:11.4}
+  network_mode: none
+  tmpfs:
+    - /var/lib/mysql
+  healthcheck:
+    test: ["CMD-SHELL", "if command -v mariadb-admin >/dev/null; then mariadb-admin ping -h 127.0.0.1 -uroot; else mysqladmin ping -h 127.0.0.1 -uroot; fi"]
+    interval: 3s
+    timeout: 5s
+    retries: 60
+x-server: &server
+  image: ocn-php:${MOVE_PHP:-8.1.34}
+  command: ["sh","-ec","tr -d '\r' </move.sh >/tmp/start && exec bash /tmp/start"]
+  working_dir: /var/www/html
+  tmpfs:
+    - /tmp:size=512m
+    - /var/www/html:size=192m
+    - /package:size=32m
+  healthcheck:
+    test: ["CMD-SHELL", "test -f /tmp/ready && php -r 'exit((int)!@fsockopen(\"127.0.0.1\",8081));'"]
+    interval: 3s
+    timeout: 6s
+    retries: 80
+x-env: &env
+  OCN_DB_DATABASE: opencart
+  OCN_CORE_VERSION: 4.1.0.4
+  OCN_WRITERS_GUARDED: "1"
+  OCN_WEBROOT: /var/www/html
+  OCN_PREFIX: oc_
+  OCN_VAULT_KEYS: /tmp/keys
+  OCN_VAULT_KIT: /offline
+  OCN_TRANSFER_HOST: localhost
+  MOVE_SHA: ${MOVE_SHA:?}
+services:
+  firstdb:
+    <<: *db
+    environment:
+      MYSQL_DATABASE: opencart
+      MYSQL_ROOT_PASSWORD: ${MOVE_SOURCE_PASS:?}
+    volumes:
+      - firstsocket:/var/run/mysqld
+  seconddb:
+    <<: *db
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MOVE_TARGET_PASS:?}
+    volumes:
+      - secondsocket:/var/run/mysqld
+  origin:
+    <<: *server
+    depends_on:
+      firstdb:
+        condition: service_healthy
+    environment:
+      <<: *env
+      SIDE: origin
+      TEST_PASSWORD: ${MOVE_SOURCE_PASS:?}
+      OCN_BACKUP_DIR: /tmp/source
+    volumes:
+      - firstsocket:/var/run/mysqld
+      - keymedia:/offline
+      - receiptmedia:/receipt
+      - ./screens/stock.tar:/core.tar:ro
+      - ./screens/${MOVE_ZIP:?}:/package.zip:ro
+      - ./movebeta140.php:/move.php:ro
+      - ./movebeta140.sh:/move.sh:ro
+  destination:
+    <<: *server
+    depends_on:
+      origin:
+        condition: service_healthy
+      seconddb:
+        condition: service_healthy
+    environment:
+      <<: *env
+      SIDE: destination
+      TEST_PASSWORD: ${MOVE_TARGET_PASS:?}
+      OCN_BACKUP_DIR: /tmp/incoming
+      OCN_TRANSFER_DIR: /tmp/release
+    volumes:
+      - secondsocket:/var/run/mysqld
+      - keymedia:/offline:ro
+      - receiptmedia:/receipt:ro
+      - gate:/gate:ro
+      - ./screens/${MOVE_ZIP:?}:/package.zip:ro
+      - ./movebeta140.php:/move.php:ro
+      - ./movebeta140.sh:/move.sh:ro
+      - ./movebeta140-gate.php:/gate.php:ro
+  client:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    environment:
+      NODE_PATH: /pw
+    volumes:
+      - gate:/gate
+      - ./screens/${MOVE_PROJECT:?}:/out
+      - ./movebeta140.cjs:/client.cjs:ro
+      - ${MOVE_PW:?}:/pw:ro
+    command: ["node","/client.cjs"]
+volumes:
+  firstsocket:
+  secondsocket:
+  keymedia:
+  receiptmedia:
+  gate:
+networks:
+  default:
+    internal: true
