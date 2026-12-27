@@ -1,0 +1,93 @@
+# Source and replacement have different database instances and no network.
+x-database: &database
+  image: ${COLD_IMAGE:?}
+  network_mode: none
+  tmpfs:
+    - /var/lib/mysql
+  healthcheck:
+    test: ["CMD-SHELL", "if command -v mariadb-admin >/dev/null; then mariadb-admin ping -h 127.0.0.1 -uroot; else mysqladmin ping -h 127.0.0.1 -uroot; fi"]
+    interval: 2s
+    timeout: 4s
+    retries: 60
+
+services:
+  original:
+    <<: *database
+    environment:
+      MYSQL_ROOT_PASSWORD: ${COLD_SOURCE:?}
+      MYSQL_DATABASE: opencart
+    volumes:
+      - original-socket:/var/run/mysqld
+  replacement:
+    <<: *database
+    environment:
+      MYSQL_ROOT_PASSWORD: ${COLD_REPLACEMENT:?}
+    volumes:
+      - new-socket:/var/run/mysqld
+  save:
+    image: ocn-php:${COLD_PHP:?}
+    network_mode: none
+    working_dir: /var/www/html
+    tmpfs:
+      - /tmp:size=512m
+      - /package:size=32m
+      - /var/www/html:size=256m
+    volumes:
+      - original-socket:/var/run/mysqld
+      - kit:/kit
+      - snapshots:/points
+      - ./screens/${COLD_CORE:?}.tar:/core.tar:ro
+      - ./screens/${COLD_RELEASE:?}/ocn_backup.ocmod.zip:/preview.zip:ro
+      - ./theme8.sh:/theme8.sh:ro
+      - ./screens/theme8.zip:/theme.zip:ro
+      - ./transfer.sh:/transfer.sh:ro
+      - ./cold130.php:/transfer.php:ro
+    environment:
+      COLD_PHASE: save
+      COLD_SHA: ${COLD_SHA:?}
+      TEST_PASSWORD: ${COLD_SOURCE:?}
+      TRANSFER_VARIANT: ${COLD_VARIANT:?}
+      OCN_BACKUP_DIR: /tmp/transfer-vault
+      OCN_WEBROOT: /var/www/html
+      OCN_WRITERS_GUARDED: "1"
+      OCN_RESCUE_DIR: /kit
+      OCN_RESCUE_ZIP: /preview.zip
+      OCN_CORE_VERSION: 4.1.0.4
+      OCN_PREFIX: oc_
+    command: ["sh", "-c", "tr -d '\\r' </transfer.sh >/tmp/init && bash /tmp/init"]
+  restore:
+    image: ocn-php:${COLD_PHP:?}
+    network_mode: none
+    working_dir: /kit
+    tmpfs:
+      - /tmp:size=512m
+      - /var/www/html:size=16m
+    volumes:
+      - new-socket:/var/run/mysqld
+      - kit:/kit:ro
+      - snapshots:/points:ro
+      - ./cold130.php:/restore.php:ro
+    environment:
+      COLD_PHASE: restore
+      COLD_AUTH: ${COLD_AUTH:-}
+      TEST_PASSWORD: ${COLD_REPLACEMENT:?}
+      OCN_WEBROOT: /tmp/layout
+      OCN_BACKUP_DIR: /tmp/vault
+      OCN_TRANSFER_DIR: /tmp/target
+      OCN_DB_DATABASE: opencart
+      OCN_PREFIX: oc_
+      OCN_TRANSFER_HOST: localhost
+      OCN_TRANSFER_DATABASE: recovery
+      OCN_TRANSFER_USER: recovery
+    command:
+      - sh
+      - -ec
+      - |
+        echo 'mysqli.default_socket=/var/run/mysqld/mysqld.sock' >/usr/local/etc/php/conf.d/testsocket.ini
+        exec php -d zend.exception_ignore_args=1 /restore.php
+
+volumes:
+  original-socket:
+  new-socket:
+  kit:
+  snapshots:
