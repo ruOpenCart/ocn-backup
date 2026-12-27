@@ -1,0 +1,19 @@
+services:
+  db:
+    cpus: 1
+    mem_limit: 768m
+    memswap_limit: 768m
+    command: ["--innodb-buffer-pool-size=128M","--max-connections=30"]
+  shop:
+    image: ocn-php:8.4.29
+    cpus: 1
+    mem_limit: 896m
+    memswap_limit: 896m
+    environment:
+      OCN_BACKUP_DIR: /bulk/vault
+      OCN_RESTORE_DIR: /bulk/target
+      BETA140_SIZE: ${BETA140_SIZE:?size}
+    command: ["sh", "-ec", "install -d -m 0700 -o www-data -g www-data /bulk/target; tr -d '\\r' </tests/rescue.sh >/tmp/setup && exec bash /tmp/setup"]
+    volumes:
+      - ./screens/${BETA140_PROJECT:?name}/bulk:/bulk
+      - ./screens/${BETA140_PROJECT:?name}/package:/opt/backup:ro

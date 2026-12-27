@@ -1,0 +1,13 @@
+services:
+  test:
+    image: ocn-php:8.4.29
+    cpus: 1
+    mem_limit: 1g
+    network_mode: none
+    command: ["php","/test.php"]
+    volumes:
+      - ./loadbeta140bench.php:/test.php:ro
+      - ./screens/${BETA140_PROJECT:?name}:/host
+      - disk:/disk
+volumes:
+  disk:
