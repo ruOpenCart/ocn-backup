@@ -70,10 +70,14 @@ $locked = static function($method,$url,$headers,$body) use ($policy,$mocks,&$fau
     $h = ['x-amz-version-id'=>'v1','x-amz-object-lock-mode'=>$policy['mode'],
         'x-amz-object-lock-retain-until-date'=>str_replace('Z','.000Z',$policy['until'])];
     if ($method === 'PUT') {
+        $res[0] = 200; // S3 PutObject. Other mock providers may respond with 201.
         checkVault(in_array('x-amz-object-lock-mode: COMPLIANCE',$headers,true)
             && in_array('x-amz-object-lock-retain-until-date: '.$policy['until'],$headers,true),'Policy not requested');
         if ($fault === 'mismatch') $h['x-amz-version-id'] = 'v2';
-    } elseif ($fault === 'missing') unset($h['x-amz-version-id']);
+    } elseif ($fault === 'accepted') $res[0] = 202;
+    elseif ($fault === 'malformed') $h['x-amz-version-id'] = 'bad version';
+    elseif ($fault === 'fraction') $h['x-amz-object-lock-retain-until-date'] = str_replace('Z','.123Z',$policy['until']);
+    elseif ($fault === 'missing') unset($h['x-amz-version-id']);
     elseif ($fault === 'null') $h['x-amz-version-id'] = 'null';
     elseif ($fault === 'wrong') $h['x-amz-object-lock-mode'] = 'GOVERNANCE';
     elseif ($fault === 'short') $h['x-amz-object-lock-retain-until-date'] = gmdate('Y-m-d\TH:i:s\Z',time()+60);
@@ -121,7 +125,7 @@ $config = json_decode(file_get_contents($s3),true,8,JSON_THROW_ON_ERROR);
 file_put_contents($s3, json_encode(['directory'=>'changed']+$config));
 checkVault($run('dispatch')['rows']['s3']['reason'] === 'config', 'Wrong target');
 file_put_contents($s3,json_encode($config));
-foreach (['mismatch','missing','null','wrong','short','marker'] as $fault) {
+foreach (['mismatch','missing','null','wrong','short','marker','accepted','malformed','fraction'] as $fault) {
     file_put_contents($state,json_encode($data));
     $failed = $run('dispatch');
     checkVault($failed['errors'] === 1 && $failed['rows']['s3']['reason'] === 'verify'

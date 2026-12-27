@@ -165,7 +165,11 @@ final class VaultStore {
             self::check(is_int($status) && is_string($response) && strlen($response) <= self::PART, 'verify');
             if ($status === 507 || ($status === 403 && str_contains($response, 'QuotaExceeded'))) throw new RuntimeException('quota');
             if (in_array($status, [401,403], true)) throw new RuntimeException('revoked');
-            if ($status >= 200 && $status < 300 && $status !== 206 && ($status !== 207 || $method === 'PROPFIND')) return $response;
+            if ($status >= 200 && $status < 300 && $status !== 206 && ($status !== 207 || $method === 'PROPFIND')) {
+                // S3 PUT/GET must be complete. A proxy's 202 is not proof of a locked version.
+                self::check(!$this->retention || $status === 200, 'verify');
+                return $response;
+            }
             if (!in_array($status, [0,408,429,500,502,503,504], true)) throw new RuntimeException('remote');
             // Writes may have succeeded. Resolve ambiguous replies on the next
             // upload by listing and reading parts, never by blind retries.
@@ -241,7 +245,8 @@ final class VaultStore {
 
     private function version(): string {
         $value = $this->responseHeaders['x-amz-version-id'] ?? '';
-        self::check(is_string($value) && $value !== '' && strtolower($value) !== 'null', 'verify');
+        self::check(is_string($value) && preg_match('/^[!-~]{1,1024}$/D', $value)
+            && strtolower($value) !== 'null', 'verify');
         return $value;
     }
 
@@ -258,8 +263,8 @@ final class VaultStore {
             $date = $this->responseHeaders['x-amz-object-lock-retain-until-date'] ?? '';
             self::check(($this->written === null || $this->written === [$name, $version])
                 && ($this->responseHeaders['x-amz-object-lock-mode'] ?? '') === $this->retention['mode']
-                && preg_match('/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.0+)?Z$/D', $date)
-                && strtotime($date) === strtotime($this->retention['until']) && strtotime($date) > time(), 'verify');
+                && is_string($date) && preg_replace('/\.0+Z$/D', 'Z', $date) === $this->retention['until']
+                && strtotime($this->retention['until']) > time(), 'verify');
             $this->written = null;
         }
         return $bytes;
