@@ -1,4 +1,8 @@
-param([ValidateSet('8.1.34','8.2.37','8.4.29')][string]$PhpVersion='8.1.34',[switch]$HttpsOnly,[switch]$Native,[switch]$BetaServers,[switch]$SftpOnly)
+param([ValidateSet('8.1.34','8.2.37','8.4.29')][string]$PhpVersion='8.1.34',[switch]$HttpsOnly,[switch]$Native,[switch]$BetaServers,[switch]$SftpOnly,[switch]$MinioOnly)
+if ($MinioOnly) {
+    if ($HttpsOnly -or $Native -or $BetaServers -or $SftpOnly) { throw 'Use MinioOnly by itself' }
+    $BetaServers=$true
+}
 if ($SftpOnly -and ($Native -or $BetaServers -or $HttpsOnly)) { throw 'Use SftpOnly by itself' }
 if ($BetaServers) {
     $Native=$true
@@ -12,7 +16,7 @@ $env:PW_MODULES=(Resolve-Path ../../theme/build/qa/node_modules).Path
 $env:VAULT_PHP=$PhpVersion
 $p='bkvault'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $dc=@('compose','-p',$p,'-f','shop.yaml','-f','cloud.yaml','-f','vault.yaml')
-if ($SftpOnly) { $dc+=@('-f','vault_sftp.yaml') }
+if ($SftpOnly -or $MinioOnly) { $dc+=@('-f','vault_sftp.yaml') }
 if ($Native) {
     $dc+=@('-f','vault_native.yaml')
     if ($BetaServers) { $dc+=@('-f','vault_beta.yaml') }
@@ -32,13 +36,18 @@ try {
         Invoke-VaultCompose exec -T shop sh -ec 'echo "curl.cainfo=/tls/rustfs_cert.pem" > /usr/local/etc/php/conf.d/vault-ca.ini'
         if ($BetaServers) {
             Invoke-VaultCompose exec -T shop sh -ec 'chown 33:33 /fault; cp /tls/rustfs_cert.pem /tls/public.crt; install -o 1001 -g 1001 -m 600 /tls/rustfs_key.pem /tls/private.key'
-            Invoke-VaultCompose up -d --pull never --wait object openssh dav
+            if ($MinioOnly) {
+                Invoke-VaultCompose up -d --pull never --wait object
+            } else {
+                Invoke-VaultCompose up -d --pull never --wait object openssh dav
+            }
             Invoke-VaultCompose exec -T object minio --version
             Invoke-VaultCompose exec -T shop php -r 'for ($i=0;$i<60;$i++) { if (@fsockopen("object",9000)) exit; sleep(1); } exit(1);'
         } else {
             Invoke-VaultCompose up -d --pull never --wait object openssh
         }
-        Invoke-VaultCompose exec -T --user www-data shop php /tests/vault.php native
+        $scenario = if ($MinioOnly) {'minio'} else {'native'}
+        Invoke-VaultCompose exec -T --user www-data shop php /tests/vault.php $scenario
         return
     }
     if ($SftpOnly) {

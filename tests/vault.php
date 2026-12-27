@@ -73,6 +73,10 @@ $db->query("GRANT SELECT, INSERT, CREATE, DROP, REFERENCES ON \x60ocnprobe%\x60.
 cliVault(['keygen'],'confirmation');
 cliVault(['keygen','--tested']);
 cliVault(['keygen','--tested'],'occupied');
+if ($argv[1] === 'minio') {
+    require '/tests/vault_minio.php';
+    exit;
+}
 if ($argv[1] === 'native') {
     require '/tests/vault_native.php';
     exit;
