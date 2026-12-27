@@ -11,15 +11,15 @@ function verifyPreview(bool $ok, string $label): void {
 $mode = $argv[1] ?? '';
 $path = match ($mode) {
     '--release' => __DIR__.'/../ocn_backup.ocmod.zip',
-    '--candidate' => __DIR__.'/screens/1.3.0/ocn_backup.ocmod.zip',
+    '--candidate' => __DIR__.'/screens/1.4.0-alpha.1/ocn_backup.ocmod.zip',
     '' => __DIR__.'/screens/ocn_backup.ocmod.zip',
     default => throw new InvalidArgumentException('Unknown package selection')
 };
 $sha = hash_file('sha256',$path);
 verifyPreview(trim(file_get_contents("$path.sha256")) === "$sha  ocn_backup.ocmod.zip", 'Checksum');
-$market = __DIR__.'/screens/1.2.0/ocn_backup.ocmod.zip';
+$market = __DIR__.'/screens/1.3.0/ocn_backup.ocmod.zip';
 if ($mode !== '--release') {
-    verifyPreview(hash_file('sha256',$market) === 'f0a0304d147db0f9a34eb9b199c67c0309f416af027cd110ab9bbbbf50b48a84','Baseline 1.2.0 changed');
+    verifyPreview(hash_file('sha256',$market) === 'dfcc0aaf137dcacac3fb7fc6fc9a0660dab123c7fee71e071996a30fcecaf3f4','Baseline 1.3.0 changed');
 }
 $zip = new ZipArchive;
 verifyPreview($zip->open($path, ZipArchive::CHECKCONS)===true, 'Invalid archive');
@@ -37,11 +37,11 @@ for ($i=0;$i<$zip->numFiles;++$i) {
 }
 verifyPreview(!$expected,'Incomplete package');
 $meta=json_decode($zip->getFromName('install.json'),true,32,JSON_THROW_ON_ERROR);
-verifyPreview($meta['code']==='ocn_backup' && $meta['version']==='1.3.0','Unexpected candidate');
-foreach (['1.1.0','1.2.0-alpha.1','1.2.0-beta.1','1.2.0-rc.1','1.2.0','1.3.0-alpha.1','1.3.0-beta.1','1.3.0-rc.1'] as $from) {
+verifyPreview($meta['code']==='ocn_backup' && $meta['version']==='1.4.0-alpha.1','Unexpected candidate');
+foreach (['1.1.0','1.2.0-alpha.1','1.2.0-beta.1','1.2.0-rc.1','1.2.0','1.3.0-alpha.1','1.3.0-beta.1','1.3.0-rc.1','1.3.0'] as $from) {
     verifyPreview(in_array($from,$meta['ocn_schema']['from'],true) && Snapshot::compatible($from,$meta['version']),'Unsupported source '.$from);
     verifyPreview(!Snapshot::compatible($meta['version'],$from),'Downgrade accepted');
 }
-verifyPreview(!Snapshot::compatible('1.3.0-alpha.2',$meta['version']),'Future writer');
+verifyPreview(!Snapshot::compatible('1.4.0-alpha.2',$meta['version']),'Future writer');
 printf("PASS %s %d files, SHA-256 %s, upgrade paths and package contents verified\n",$meta['version'],$zip->numFiles,$sha);
 $zip->close();
