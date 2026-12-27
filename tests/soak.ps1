@@ -1,4 +1,4 @@
-param([ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,[switch]$Preview)
+param([ValidatePattern('^[0-9a-fA-F]{64}$')][string]$Sha256,[switch]$Preview,[switch]$Rc140)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $p='bksoak'+[guid]::NewGuid().ToString('N').Substring(0,10)
@@ -15,9 +15,9 @@ function Invoke-SoakCompose {
 }
 $started=$false
 try {
-    if ($Preview) {
+    if ($Preview -or $Rc140) {
         if (!$Sha256) {throw 'Pass the verified preview checksum'}
-        $version='1.2.0-rc.1'
+        $version=if ($Rc140) {'1.4.0-rc.1'} else {'1.2.0-rc.1'}
         $env:SOAK_ARCHIVE="$p.zip"
         $script='shop.cjs'
         Copy-Item "screens/$version/ocn_backup.ocmod.zip" "screens/$p.zip"
