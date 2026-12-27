@@ -8,8 +8,8 @@ $dc=@('compose','-p',$p,'-f','shop.yaml','-f','probe5.yaml','-f','endurance.yaml
 try {
     docker @dc up --pull never -d --wait shop
     if ($LASTEXITCODE) { throw 'setup failed' }
-    $hash=(Get-FileHash screens/1.3.0-rc.1/ocn_backup.ocmod.zip).Hash
-    if ((Get-Content screens/1.3.0-rc.1/ocn_backup.ocmod.zip.sha256 -Raw).Trim() -ne "$hash  ocn_backup.ocmod.zip") {throw 'checksum'}
+    $hash=(Get-FileHash screens/1.3.0/ocn_backup.ocmod.zip).Hash
+    if ((Get-Content screens/1.3.0/ocn_backup.ocmod.zip.sha256 -Raw).Trim() -ne "$hash  ocn_backup.ocmod.zip") {throw 'checksum'}
     $timer=[Diagnostics.Stopwatch]::StartNew()
     Write-Output "ZIP $hash"
     foreach ($day in 0..14) {
