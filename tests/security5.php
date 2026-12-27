@@ -29,6 +29,14 @@ $vault = getenv('OCN_BACKUP_DIR');
 $trial = getenv('OCN_PROBE_DIR');
 $identity = $db->query("SELECT DATABASE(),COUNT(*) FROM oc_product")->fetch_row();
 requireSafe($identity[0] === 'opencart' && $identity[1] > 0,'Unexpected fixture');
+$db->query("GRANT SELECT ON opencart.oc_product TO 'trial'@'%'");
+try {
+    $manual = Runtime::open(getcwd(),DB_HOSTNAME,(int)DB_PORT,'trial',getenv('OCN_RESTORE_PASSWORD'),'probe',DB_PREFIX);
+    expectDenial(fn()=>$manual->restore($job['id'],$job['sha256'],DB_DATABASE),'manual account with access to source');
+    requireSafe($db->query("SHOW TABLES FROM probe")->num_rows===0,'Manual probe wrote before permission check');
+} finally {
+    $db->query("REVOKE SELECT ON opencart.oc_product FROM 'trial'@'%'");
+}
 $db->query("GRANT SELECT ON opencart.oc_product TO 'audit5'@'%'");
 try {
     expectDenial(fn()=>$engine->rehearse($job),'overprivileged account');

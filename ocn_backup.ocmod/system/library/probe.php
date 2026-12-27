@@ -85,7 +85,7 @@ trait Probe {
                 $created = true;
                 $this->files()->restore($id, $meta['files'], $target);
             }
-            return ['id'=>$id, 'tables'=>count($result['tables']), 'files'=>$meta['files']['count'] ?? 0];
+            return ['id'=>$id, 'sha256'=>$digest, 'tables'=>count($result['tables']), 'files'=>$meta['files']['count'] ?? 0];
         } finally {
             try {
                 $db->rollback();

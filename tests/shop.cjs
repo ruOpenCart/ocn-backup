@@ -213,6 +213,22 @@ async function run(browser) {
       if(await page.locator('#bk-tab-overview').count()){
         await openTab('overview');
         await page.locator('.bk-bars').first().waitFor({timeout:5000});
+        if (state==='passed') {
+          assert.equal(status.schedule.probe.sha256,status.copies.find(c=>c.id===status.schedule.probe.id).sha256);
+          assert.ok(await root.locator('.bk-hero .bk-signal.pass').isVisible());
+          for(const digest of [null,'0'.repeat(64)]){
+            await page.evaluate(({status,digest})=>{
+              const detail=structuredClone(status);
+              const point=detail.schedule.probe;
+              for (const c of detail.copies) if (c.id===point.id) c.sha256=digest;
+              document.dispatchEvent(new CustomEvent('bk-summary',{detail}));
+            },{status,digest});
+            assert.equal(await root.locator('.bk-hero .bk-signal.pass').count(),0);
+          }
+          await page.evaluate(detail=>document.dispatchEvent(new CustomEvent('bk-summary',{detail})),status);
+          assert.ok(await root.locator('.bk-hero .bk-signal.pass').isVisible());
+          console.log('PASS automatic restore bound to current manifest hash');
+        }
         await root.screenshot({path:'screens/overview-'+phase+'-'+process.env.ACCEPT_RUN+'-'+lang+'.png'});
         await openTab('schedule');
       }

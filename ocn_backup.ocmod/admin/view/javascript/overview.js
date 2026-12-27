@@ -54,7 +54,7 @@
     document.addEventListener('bk-summary',({detail:s})=>{
       const host=el('summary'), c=s.copies, sched=s.schedule||{}, usage=s.usage;
       const latest=c[0], full=c.find(item=>item.profile==='full' && item.consistency==='frozen');
-      const verified=[sched.probe,...Object.values(sched.probes||{}),s.last_restore].filter(p=>p?.state==='passed' && c.some(item=>item.id===p.id && (!p.sha256 || p.sha256===item.sha256))).sort((a,b)=>b.at-a.at)[0];
+      const verified=[sched.probe,...Object.values(sched.probes||{}),s.last_restore].filter(p=>p?.state==='passed' && c.some(item=>item.id===p.id && p.sha256 && p.sha256===item.sha256)).sort((a,b)=>b.at-a.at)[0];
       const tested=c.find(item=>item.id===verified?.id);
       const cron=sched.cron_state || (sched.enabled?'waiting':'off');
       const issues=sched.alerts?.length || sched.probe?.state==='failed' || s.job?.state==='failed' || cron==='late' || !usage || usage.free<16777216;

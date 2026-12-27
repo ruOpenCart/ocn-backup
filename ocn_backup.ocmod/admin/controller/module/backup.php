@@ -572,7 +572,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'status' => $engine->overview() + ['schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
                 'step' => $engine->step($id, filter_var($post['cursor'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE)),
                 'delete' => $engine->delete($id, true),
-                'restore' => $engine->restore($id, $post['digest'] ?? '')
+                'restore' => $engine->restore($id, $post['digest'] ?? '', DB_DATABASE)
             };
             if (in_array($action, ['schedule', 'status', 'acknowledge'], true)) {
                 $this->load->model('setting/cron');
