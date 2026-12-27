@@ -58,5 +58,10 @@ try {
     echo "PASS bounded BLOB reader, NULL, foreign prefix, corruption, truncation\n";
 } finally {
     if (is_file("$dir/data.sql")) unlink("$dir/data.sql");
-    rmdir($dir);
+    // Windows may defer removal of a recently closed file.
+    for ($retry=0; $retry<10; ++$retry) {
+        if (@rmdir($dir)) break;
+        usleep(50000);
+    }
+    if ($retry===10) throw new RuntimeException('Catalog fixture cleanup failed');
 }
