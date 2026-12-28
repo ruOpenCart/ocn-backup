@@ -156,9 +156,53 @@ trait Retention {
         $this->requireTrue(false, 'last');
     }
 
+    private function storageLimit(): int {
+        $raw = (string)getenv('OCN_BACKUP_LIMIT_BYTES');
+        if ($raw === '' || $raw === '0') return 0;
+        $limit = (int)$raw;
+        $this->requireTrue($limit > 0 && (string)$limit === $raw
+            && getenv('OCN_BACKUP_LIMIT_CONFIRM') === 'tested-independent-copy-accept-deletion', 'rotation');
+        return $limit;
+    }
+
+    // The calendar has already selected its deletions. Only unprotected leaves of
+    // this profile can free more space. A child in any other set blocks its parent.
+    private function trimToLimit(int $limit, array $points, array $protected, array $parents,
+                                 array $sizes, array &$removed): array {
+        $expired = array_fill_keys($removed, true);
+        $bytes = array_sum(array_diff_key($sizes, $expired));
+        $this->requireTrue(is_int($bytes) && $bytes >= 0, 'rotation');
+        $remaining = $bytes;
+        $children = array_count_values(array_diff_key($parents, $expired));
+        $candidates = array_diff_key(array_flip(array_keys($points)), $protected, $expired);
+        $leaves = new \SplPriorityQueue();
+        foreach ($candidates as $id => $priority) {
+            // Points are newest first, hence the largest index is oldest.
+            if (empty($children[$id])) $leaves->insert($id, $priority);
+        }
+        $extra = [];
+        while ($remaining > $limit && !$leaves->isEmpty()) {
+            $id = $leaves->extract();
+            $extra[] = $id;
+            $remaining -= $sizes[$id];
+            $parent = $parents[$id] ?? null;
+            if ($parent && --$children[$parent] === 0 && isset($candidates[$parent])) {
+                $leaves->insert($parent, $candidates[$parent]);
+            }
+        }
+        // If the target is impossible, do not sacrifice additional restore dates.
+        $met = $remaining <= $limit;
+        if ($met) {
+            $removed = array_merge($removed, $extra);
+            $bytes = $remaining;
+        }
+        return compact('limit', 'bytes', 'met');
+    }
+
     public function rotate(array $points, int $daily, int $weekly): array {
         $this->requireTrue($daily >= 0 && $weekly >= 0);
         return $this->locked(function () use ($points, $daily, $weekly) {
+            $limit = $this->storageLimit();
             $job = $this->load('job.json');
             $this->requireTrue(!$job || in_array($job['state'], ['done', 'failed'], true), 'busy');
             $index = $this->load('.automatic.json') ?? [];
@@ -177,7 +221,7 @@ trait Retention {
             // Later publications win ties. Keep the union of UTC dates and ISO weeks.
             $points = array_reverse($points, true);
             arsort($points, SORT_NUMERIC);
-            $days = $weeks = [];
+            $days = $weeks = $calendar = $parents = $sizes = [];
             $keep = $this->holds();
             foreach ($this->recycled() as $item) {
                 if ($item['parent']) $keep[$item['parent']] = true;
@@ -187,10 +231,10 @@ trait Retention {
                 $day = gmdate('Y-m-d', $stamp);
                 $week = gmdate('o-W', $stamp);
                 if (count($days) < $daily && !isset($days[$day])) {
-                    $days[$day] = $keep[$id] = true;
+                    $days[$day] = $calendar[$id] = true;
                 }
                 if (count($weeks) < $weekly && !isset($weeks[$week])) {
-                    $weeks[$week] = $keep[$id] = true;
+                    $weeks[$week] = $calendar[$id] = true;
                 }
             }
             // Preflight the whole vault before the first rename, including manual descendants.
@@ -202,6 +246,11 @@ trait Retention {
                     continue;
                 }
                 $meta = $this->verifiedPoint($id, $index[$id] ?? null);
+                if ($limit) {
+                    $manifest = filesize("$this->vault/$id/manifest.json");
+                    $this->requireTrue($manifest !== false && $manifest > 0);
+                    $sizes[$id] = $manifest + $this->size($meta);
+                }
                 if (isset($points[$id])) {
                     if ($this->cloudPending($id)) $keep[$id] = true;
                     if ($this->compatible($meta)) {
@@ -211,7 +260,7 @@ trait Retention {
                     $this->requireTrue(!file_exists($stage) && !is_link($stage));
                 }
                 if (!empty($meta['files']['parent'])) {
-                    $keep[$meta['files']['parent']] = true;
+                    $parents[$id] = $meta['files']['parent'];
                 }
             }
             if ($points) {
@@ -219,14 +268,19 @@ trait Retention {
                 $this->requireTrue((bool)$available, 'last');
                 $keep[array_key_first($available)] = true;
             }
-            $kept = array_keys(array_intersect_key($points, $keep));
-            $removed = array_keys(array_diff_key($points, $keep));
+            $removed = array_keys(array_diff_key($points, $keep, $calendar, array_flip($parents)));
+            $result = [];
+            if ($limit) {
+                $this->requireTrue(!array_diff_key($points, $sizes));
+                $result['storage'] = $this->trimToLimit($limit, $points, $keep, $parents, $sizes, $removed);
+            }
+            $kept = array_keys(array_diff_key($points, array_flip($removed)));
             foreach ($removed as $id) {
                 $this->removePoint($id, $index);
                 $this->log($id, 'delete');
             }
             if ($removed) $this->recordUsage();
-            return compact('removed', 'kept');
+            return compact('removed', 'kept') + $result;
         });
     }
 }

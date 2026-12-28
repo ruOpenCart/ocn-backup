@@ -10,7 +10,7 @@ require_once __DIR__ . '/backup_alert.php';
 
 /** Producers persist enumerated codes only. Delivery happens exclusively in the CLI worker. */
 final class Notify {
-    private const EVENTS = ['backup', 'schedule', 'cloud', 'history', 'probe', 'report'];
+    private const EVENTS = ['backup', 'completed', 'schedule', 'cloud', 'history', 'probe', 'report'];
     private const CHANNELS = ['email', 'telegram'];
     private const MAX_PENDING = 128;
     private const MAX_HISTORY = 100;
@@ -128,7 +128,7 @@ final class Notify {
     private function queue(string $action, string $reason, string $provider, ?string $testChannel, ?array $summary): int {
         $category = match ($action) {
             'report' => 'report',
-            'create' => 'backup', 'schedule', 'history', 'probe' => $action,
+            'create' => 'backup', 'completed', 'schedule', 'history', 'probe' => $action,
             'upload','resume','download','rotate','list' => 'cloud',
             'test' => 'test',
             default => throw new RuntimeException('notify')
@@ -139,6 +139,7 @@ final class Notify {
             return 0;
         }
         if (!$summary && !in_array($reason, ['disk','database','verify','revoked','quota','paused','key','busy','missed','late','rotation'], true)) $reason = 'error';
+        if ($category === 'completed') $reason = 'ok';
         if (!in_array($provider, ['yandex','google','dropbox','s3','minio','webdav','sftp'], true)) $provider = '';
         $now = $this->now();
         $count = 0;
@@ -181,6 +182,7 @@ final class Notify {
             return [$title, sprintf($format, $date, $n['ok'], $n['bad'], $n['probes'], $n['bytes']/1048576)];
         }
         $body = match ($item['category']) {
+            'completed' => $ru ? 'Локальная копия создана и проверена.' : 'Local backup created and verified.',
             'test' => $ru ? 'Проверка доставки уведомлений.' : 'Notification delivery test.',
             'history' => $ru ? 'Не удалось сохранить историю кода.' : 'Automatic code snapshot failed.',
             'schedule' => match ($item['reason']) {
@@ -239,6 +241,9 @@ final class Notify {
                         $result = 'failed';
                     } else {
                         [$title, $body] = self::message($item);
+                        if (!in_array($item['category'], ['test','report'], true)) {
+                            $body .= "\n" . gmdate('Y-m-d H:i:s', $item['at']) . ' UTC';
+                        }
                         $result = $this->transport
                             ? ($this->transport)($item['channel'], $recipient, $title, $body)
                             : NotifyDelivery::send($item['channel'], $recipient, $title, $body, $this->web, dirname($this->base));

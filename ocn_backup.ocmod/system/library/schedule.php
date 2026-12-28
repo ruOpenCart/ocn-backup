@@ -221,6 +221,7 @@ final class Schedule {
             $slot['next'] = isset($slot['period']) ? self::dueAfter($slot, $now) : $due + ($missed + 1) * 86400;
             unset($slot['running'], $slot['busy']);
             $slot['removed'] = 0;
+            unset($slot['storage']);
             if ($job) {
                 $slot['last'] = $stamp;
                 $slot['kept'] = count($this->engine->automatic($profile));
@@ -253,6 +254,10 @@ final class Schedule {
                     $result = $this->engine->rotate($points, $data['daily'], $data['weekly']);
                     $slot['kept'] = count($result['kept']);
                     $slot['removed'] = count($result['removed']);
+                    if (isset($result['storage'])) {
+                        $slot['storage'] = $result['storage'];
+                        if (!$slot['storage']['met']) $this->alert($data, 'rotation', $now);
+                    }
                 } catch (Throwable) {
                     $this->alert($data, 'rotation', $now);
                 }
