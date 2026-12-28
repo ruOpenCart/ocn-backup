@@ -156,7 +156,7 @@ trait Retention {
         $this->requireTrue(false, 'last');
     }
 
-    private function storageLimit(): int {
+    public function storageLimit(): int {
         $raw = (string)getenv('OCN_BACKUP_LIMIT_BYTES');
         if ($raw === '' || $raw === '0') return 0;
         $limit = (int)$raw;
@@ -199,10 +199,21 @@ trait Retention {
         return compact('limit', 'bytes', 'met');
     }
 
-    public function rotate(array $points, int $daily, int $weekly): array {
-        $this->requireTrue($daily >= 0 && $weekly >= 0);
-        return $this->locked(function () use ($points, $daily, $weekly) {
-            $limit = $this->storageLimit();
+    public function rotate(array $points, int $daily, int $weekly, int $budget = 0): array {
+        return $this->rotation($points, $daily, $weekly, $budget);
+    }
+
+    // Resolve the profile under the vault lock. Hold it through the schedule revision check and save.
+    public function inspectRotation(string $profile, int $daily, int $weekly, int $budget, callable $review): array {
+        return $this->rotation($profile, $daily, $weekly, $budget, $review);
+    }
+
+    private function rotation(array|string $points, int $daily, int $weekly, int $budget, ?callable $review = null): array {
+        $this->requireTrue($daily >= 0 && $weekly >= 0 && $budget >= 0);
+        return $this->locked(function () use ($points, $daily, $weekly, $budget, $review) {
+            if (is_string($points)) $points = $this->automatic($points);
+            $limit = $this->storageLimit() ?: $budget;
+            $digests = [];
             $job = $this->load('job.json');
             $this->requireTrue(!$job || in_array($job['state'], ['done', 'failed'], true), 'busy');
             $index = $this->load('.automatic.json') ?? [];
@@ -246,7 +257,8 @@ trait Retention {
                     continue;
                 }
                 $meta = $this->verifiedPoint($id, $index[$id] ?? null);
-                if ($limit) {
+                if ($limit || $review) {
+                    if ($review) $digests[$id] = $meta['sha256'];
                     $manifest = filesize("$this->vault/$id/manifest.json");
                     $this->requireTrue($manifest !== false && $manifest > 0);
                     $sizes[$id] = $manifest + $this->size($meta);
@@ -275,6 +287,17 @@ trait Retention {
                 $result['storage'] = $this->trimToLimit($limit, $points, $keep, $parents, $sizes, $removed);
             }
             $kept = array_keys(array_diff_key($points, array_flip($removed)));
+            if ($review) {
+                $total = array_sum($sizes);
+                $bytes = array_sum(array_diff_key($sizes, array_flip($removed)));
+                $met = !$limit || $bytes <= $limit;
+                $revision = hash('sha256', json_encode([$digests, $points, $keep, $removed, $limit], JSON_THROW_ON_ERROR));
+                $candidates = [];
+                foreach ($removed as $id) {
+                    $candidates[] = ['id'=>$id, 'at'=>$points[$id], 'bytes'=>$sizes[$id]];
+                }
+                return $review(compact('total', 'bytes', 'met', 'limit', 'removed', 'candidates'), $revision);
+            }
             foreach ($removed as $id) {
                 $this->removePoint($id, $index);
                 $this->log($id, 'delete');

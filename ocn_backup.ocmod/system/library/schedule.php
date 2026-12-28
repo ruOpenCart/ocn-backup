@@ -122,6 +122,38 @@ final class Schedule {
         });
     }
 
+    public function budget(array $input): array {
+        $mode = $input['mode'] ?? '';
+        $override = $this->engine->storageLimit();
+        if ($mode === 'read') return ['limits'=>$this->read()['limits'] ?? [], 'override'=>$override];
+        $profile = $input['profile'] ?? '';
+        $raw = $input['limit_mib'] ?? '';
+        $saved = $mode === 'save';
+        if (!in_array($mode, ['preview','save'], true) || !in_array($profile, ['database','full'], true)
+            || !is_string($raw) || !preg_match('/^(?:0|[1-9][0-9]{0,8})$/D', $raw)
+            || ($saved && ($override || ($input['tested'] ?? '') !== '1' || ($input['ocn_risk_ack'] ?? '') !== '1'
+                || !is_string($input['token'] ?? null)))) throw new RuntimeException('schedule');
+
+        $bytes = (int)$raw * 1048576;
+        // The callback receives a copy so locked() won't write it again after releasing the vault lock.
+        $this->locked(function (array $data) use ($input, $saved, $profile, $bytes, &$result) {
+            if (isset($data['running']) || array_column($data['rules'], 'running')) throw new RuntimeException('busy');
+            $result = $this->engine->inspectRotation($profile, $data['daily'], $data['weekly'], $bytes,
+                function (array $plan, string $revision) use ($input, $saved, $data, $profile, $bytes) {
+                    $token = hash('sha256', json_encode([$revision, $profile, $bytes, self::info($data)['revision'],
+                        $data['limits'] ?? [], $data['limit_revision'] ?? null], JSON_THROW_ON_ERROR));
+                    if ($saved) {
+                        if (!hash_equals($token, $input['token'])) throw new RuntimeException('busy');
+                        $data['limits'][$profile] = $bytes;
+                        $data['limit_revision'] = bin2hex(random_bytes(16));
+                        $this->save($data);
+                    }
+                    return $plan + compact('token', 'saved');
+                });
+        });
+        return $result;
+    }
+
     public function acknowledge(): array {
         return $this->locked(static function (array &$data) {
             $data['alerts'] = [];
@@ -251,7 +283,7 @@ final class Schedule {
                 try {
                     $points = $this->engine->automatic($profile);
                     $slot['kept'] = count($points);
-                    $result = $this->engine->rotate($points, $data['daily'], $data['weekly']);
+                    $result = $this->engine->rotate($points, $data['daily'], $data['weekly'], $data['limits'][$profile] ?? 0);
                     $slot['kept'] = count($result['kept']);
                     $slot['removed'] = count($result['removed']);
                     if (isset($result['storage'])) {
