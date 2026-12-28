@@ -1,4 +1,6 @@
-# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.4.1
+# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.5.0-alpha.1
+
+[Сокращённая приёмка и ограничения альфы](ALPHA150.md). Корневой установочный архив остаётся на стабильной версии 1.4.1.
 
 [Проверки 1.4.0](RELEASE140.md) · [Приёмка RC](RC140.md) · [Приёмка беты](BETA140.md) · [Перенос между серверами](MOVEBETA140.md) · [Альфа](ALPHA140.md) · [Автономный мастер](RESCUE140.md) · [100 ГБ и 10 000 PNG](LOADRC140.md) · [Скачать 1.4.1](https://github.com/ruOpenCart/ocn-backup/releases/tag/v1.4.1)
 
