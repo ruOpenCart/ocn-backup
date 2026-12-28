@@ -93,6 +93,17 @@ try {
     expect($b['deleted'] === 1 && $b['stored_bytes'] === 1);
     $records = iterator_to_array(Files::entries(realpath("$vault/$two"),$b,true));
     expect(array_key_exists('web/image/3.jpg',$records) && $records['web/image/3.jpg'] === null);
+    $point = ['id'=>$two,'files'=>$b];
+    $before = ['id'=>$one,'files'=>$a];
+    $diff = $service->browse($point,$before,'',0);
+    expect($diff['matched']===2 && $diff['counts']['changed']===1 && $diff['counts']['removed']===1);
+    expect($service->browse($point,$point,'',0)['matched']===0);
+    reject(fn()=>$service->openItem($point,hash('sha256','web/admin/config.php'),false));
+    reject(fn()=>$service->openItem($point,'../admin/config.php',true));
+    [$stream,$name]=$service->openItem($point,hash('sha256','web/image/sub/2.jpg'),false);
+    expect(stream_get_contents($stream)==='j' && $name==='2.jpg');
+    fclose($stream);
+    echo "PASS file diff, restricted config, inherited image and traversal rejection\n";
     $c = $publish($three, $two);
     expect($c['stored_bytes'] === 0);
     $service->restore($one, $a, realpath("$base/first"));
