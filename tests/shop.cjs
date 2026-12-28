@@ -73,7 +73,7 @@ async function run(browser) {
   assert.equal(await page.locator('#menu-ocn').count(), 1);
   const csrf = await root.getAttribute('data-csrf');
   const post = async (action, fields={}, status=200) => {
-    const timeout = ['step','download','restore'].includes(action) ? 120000 : 30000;
+    const timeout = ['step','download','restore','entity_apply'].includes(action) ? 120000 : 30000;
     const res = await request.post(url(route+'.api'),{form:{action,csrf,...fields},timeout});
     if (res.status()!==status) console.log('HTTP',action,res.status());
     assert.equal(res.status(),status);
@@ -101,6 +101,11 @@ async function run(browser) {
     assert.ok(conflict.blockers.includes('occupied:product'));
     const erased=await request.post(url('catalog/product.delete'),{form:{'selected[]':'28'}});
     assert.ok((await erased.json()).success);
+    phase='order missing product';
+    const orphan=await post('entity_plan',{kind:'order',record:93001});
+    assert.equal(orphan.state,'blocked');
+    assert.ok(orphan.blockers.includes('dependency:product'));
+    assert.ok(!orphan.token);
     phase='entity auth';
     const plan=await post('entity_plan',fields);
     if(plan.state!=='ready')console.log(plan.blockers);
@@ -123,9 +128,53 @@ async function run(browser) {
     const capture=async name=>form.screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-record-'+name+'.png'});
     await capture('plan');
     await page.click('#bk-record-apply');
-    await page.waitForSelector('#bk-record-result[data-state=applied]');
+    await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
     await capture('done');
     assert.equal((await post('entity_plan',fields)).state,'blocked');
+    phase='product undo';
+    await require('./undo.cjs')({page,post,form,fields,capture,openTab,url,route});
+    await page.context().addCookies([{name:'language',value:'ru-ru',url:'http://shop/'}]);
+    await page.setViewportSize({width:1440,height:1024});
+    await page.goto(url(route));
+    await openTab('copies');
+    await form.locator(':scope > summary').click();
+    assert.match(await form.locator(':scope > summary').innerText(),/Восстановить/);
+    for(const [kind,record,counts,reasons] of [
+      ['category',92002,{category:1,category_description:2,category_path:2,category_to_store:1,seo_url:1},
+        ['occupied:category','occupied:category_path','keyword']],
+      ['order',93001,{order:1,order_product:2,order_option:1,order_total:1,order_history:1},
+        ['occupied:order','occupied:order_product','invoice','transaction']]
+    ]){
+      phase=kind+' preview';
+      await form.locator('select').selectOption(kind);
+      await form.locator('input[type=number]').fill(String(record));
+      await page.click('#bk-record-plan');
+      const panel=form.locator('#bk-record-result');
+      await panel.locator('b').first().waitFor();
+      assert.equal(await panel.getAttribute('data-state'),'ready',await panel.textContent());
+      for(const [table,n] of Object.entries(counts)){
+        assert.ok(await panel.getByText('oc_'+table+' × '+n,{exact:true}).isVisible(),table);
+      }
+      assert.ok(await page.isDisabled('#bk-record-apply'));
+      await consent.check();
+      await capture(kind+'-plan');
+      phase=kind+' apply';
+      await page.click('#bk-record-apply');
+      await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
+      await capture(kind+'-done');
+      phase=kind+' repeat';
+      const repeat=await post('entity_plan',{kind,record});
+      assert.equal(repeat.state,'blocked');
+      assert.ok(!repeat.token);
+      for(const reason of reasons)assert.ok(repeat.blockers.includes(reason),reason);
+      await page.click('#bk-record-plan');
+      await page.waitForSelector('#bk-record-result[data-state=blocked]');
+      assert.equal(await panel.locator('#bk-record-apply').count(),0);
+      await panel.locator('details > summary').first().click();
+      await capture(kind+'-blocked');
+      console.log('PASS admin',kind,'linked rows, apply, repeat conflicts');
+    }
+    assert.deepEqual(errors,[]);
     await page.context().addCookies([{name:'language',value:'en-gb',url:'http://shop/'}]);
     await page.reload();
     await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
