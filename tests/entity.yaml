@@ -1,0 +1,33 @@
+services:
+  db:
+    image: ${ENTITY_DB:?}
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ENTITY_PASSWORD:?}
+      MYSQL_ROOT_HOST: "%"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent || mariadb-admin ping -h 127.0.0.1 --silent"]
+      interval: 2s
+      retries: 60
+  check:
+    image: ocn-php:8.1.34
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ../ocn_backup.ocmod:/module:ro
+      - ../../../upload/system/helper/db_schema.php:/schema.php:ro
+      - ./entity.php:/check.php:ro
+    environment:
+      OCN_WEBROOT: /tmp/web
+      OCN_BACKUP_DIR: /tmp/vault
+      OCN_ENTITY_IMAGES: /tmp/probe/image
+      OCN_DB_HOST: db
+      OCN_DB_USER: root
+      OCN_DB_PASSWORD: ${ENTITY_PASSWORD:?}
+      OCN_ENTITY_TEST: disposable
+    command: ["php", "/check.php"]
+networks:
+  default:
+    internal: true

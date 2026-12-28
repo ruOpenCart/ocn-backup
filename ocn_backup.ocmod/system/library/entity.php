@@ -1,0 +1,182 @@
+<?php
+declare(strict_types=1);
+namespace OcnBackup;
+
+require_once __DIR__ . '/control_file.php';
+require_once __DIR__ . '/entity_images.php';
+require_once __DIR__ . '/entity_links.php';
+
+final class Entity {
+    use EntityLinks;
+
+    private const TABLES = [
+        'product' => ['product', 'product_description', 'product_image', 'product_attribute',
+            'product_code', 'product_discount', 'product_filter', 'product_option', 'product_option_value',
+            'product_subscription', 'product_related', 'product_reward', 'product_to_category',
+            'product_to_download', 'product_to_layout', 'product_to_store', 'seo_url'],
+        'category' => ['category', 'category_description', 'category_filter', 'category_path',
+            'category_to_layout', 'category_to_store', 'seo_url'],
+        'order' => ['order', 'order_product', 'order_option', 'order_history', 'order_subscription', 'order_total']
+    ];
+
+    private array $rows = [];
+    private array $blockers = [];
+    private array $schema = [];
+    private array $references = [];
+
+    private function __construct(private \mysqli $db, private string $source, private string $target,
+        private string $prefix, private string $type, private int $id, private EntityImages $images) {
+    }
+
+    public static function run(string $source, string $target, string $prefix, string $type, int $id,
+        ?string $digest = null, string $confirmation = ''): array {
+        foreach ([$source, $target, $prefix] as $name) {
+            if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $name)) throw new \InvalidArgumentException();
+        }
+        $web = (string)getenv('OCN_WEBROOT');
+        $vault = (string)getenv('OCN_BACKUP_DIR');
+        if (PHP_SAPI !== 'cli' || DIRECTORY_SEPARATOR !== '/' || !isset(self::TABLES[$type])
+            || $id < 1 || $id > 2147483647 || strcasecmp($source, $target) === 0
+            || $web === '' || $web === '/' || realpath($web) !== $web || !is_dir($web)
+            || !$vault || realpath($vault) !== $vault || !is_dir($vault) || (fileperms($vault) & 0077)
+            || str_starts_with($vault . '/', $web . '/') || !getenv('OCN_DB_HOST') || !getenv('OCN_DB_USER')) {
+            throw new \InvalidArgumentException();
+        }
+        $lock = ControlFile::open($vault . '/.lock', 'c');
+        if (!flock($lock, LOCK_EX | LOCK_NB)) throw new \RuntimeException('busy');
+        try {
+            mysqli_report(MYSQLI_REPORT_STRICT | MYSQLI_REPORT_ERROR);
+            $db = new \mysqli(getenv('OCN_DB_HOST'), getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'),
+                $target, (int)(getenv('OCN_DB_PORT') ?: 3306));
+            $db->set_charset('utf8mb4');
+            $db->query("SET SESSION time_zone='+00:00', sql_mode='STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO', innodb_lock_wait_timeout=10");
+            $db->query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
+            $db->begin_transaction();
+            $job = new self($db, $source, $target, $prefix, $type, $id,
+                new EntityImages((string)getenv('OCN_ENTITY_IMAGES'), $web));
+            return $job->execute($digest, $confirmation);
+        } finally {
+            // Closing the dedicated session rolls back previews and uncommitted failures.
+            if (isset($db)) $db->close();
+            fclose($lock);
+        }
+    }
+
+    private function execute(?string $digest, string $confirmation): array {
+        $tables = [];
+        $count = 0;
+        foreach (self::TABLES[$this->type] as $table) {
+            $this->inspect($table, true);
+            [$where, $args] = $this->condition($table);
+            $from = $this->table($this->source, $table);
+            $to = $this->table($this->target, $table);
+            $order = implode(',', $this->schema[$table]['primary']);
+            $rows = $this->query("SELECT * FROM $from WHERE $where ORDER BY $order LIMIT 5001", $args);
+            $count += count($rows);
+            if ($count > 5000) throw new \RuntimeException('size');
+            $this->rows[$table] = $rows;
+            $tables[$this->prefix . $table] = count($rows);
+            if ($this->query("SELECT 1 FROM $to WHERE $where LIMIT 1", $args)) {
+                $this->blockers[] = 'occupied:' . $table;
+            }
+            foreach ($rows as $row) {
+                $this->conflicts($table, $row);
+                if (isset($row['image']) && $row['image'] !== '') $this->images->add($row['image']);
+            }
+        }
+        if (count($this->rows[$this->type]) !== 1) $this->blockers[] = 'missing_entity';
+        $this->checkLinks();
+        $this->blockers = array_merge($this->blockers, $this->images->blockers);
+        $plan = ['source' => $this->source, 'target' => $this->target, 'type' => $this->type, 'id' => $this->id,
+            'tables' => $tables, 'files' => array_values($this->images->files)];
+        $hash = hash('sha256', serialize([$plan, $this->rows, $this->schema, $this->references,
+            getenv('OCN_WEBROOT'), getenv('OCN_ENTITY_IMAGES'), getenv('OCN_DB_HOST'), getenv('OCN_DB_PORT'),
+            $this->query('SELECT @@hostname, @@port, CURRENT_USER()')]));
+        if ($digest !== null) {
+            if (!hash_equals($hash, $digest)) $this->blockers[] = 'changed';
+            if ($confirmation !== 'TESTED_BACKED_UP_OFFLINE') $this->blockers[] = 'confirmation';
+        }
+        if ($this->blockers) {
+            return $plan + ['state' => 'blocked', 'blockers' => array_values(array_unique($this->blockers)), 'digest' => null];
+        }
+        if ($digest !== null) {
+            try {
+                $this->insert();
+                $this->images->publish();
+            } catch (\Throwable $error) {
+                $this->images->cleanup();
+                throw $error;
+            }
+            // Lost replies during COMMIT are ambiguous. Never delete potentially referenced files then.
+            if (!$this->db->commit()) throw new \RuntimeException('commit');
+        }
+        return $plan + ['state' => $digest === null ? 'ready' : 'applied', 'digest' => $hash, 'blockers' => []];
+    }
+
+    private function condition(string $table): array {
+        if ($table === 'product_related') return ['product_id=? OR related_id=?', [$this->id, $this->id]];
+        if ($table !== 'seo_url') return [$this->type . '_id=?', [$this->id]];
+        if ($this->type === 'product') return ["`key`='product_id' AND `value`=?", [(string)$this->id]];
+        $path = $this->rows['category_path'];
+        usort($path, static fn($a, $b) => $a['level'] <=> $b['level']);
+        $ids = array_column($path, 'path_id');
+        if ((int)end($ids) !== $this->id || count(array_unique($ids)) !== count($ids)
+            || array_map('intval', array_column($path, 'level')) !== array_keys($path)
+            || (int)($ids[count($ids)-2] ?? 0) !== (int)($this->rows['category'][0]['parent_id'] ?? 0)) {
+            $this->blockers[] = 'category_path';
+        }
+        return ["`key`='path' AND `value`=?", [implode('_', $ids)]];
+    }
+
+    private function table(string $database, string $name): string {
+        return "`$database`.`$this->prefix$name`";
+    }
+
+    private function query(string $sql, array $args = []): array {
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($args);
+        return $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
+    }
+
+    private function inspect(string $name, bool $write = false): void {
+        if (isset($this->schema[$name])) return;
+        $table = $this->prefix . $name;
+        $metadata = [];
+        foreach ([$this->source, $this->target] as $database) {
+            $engine = $this->query('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=? AND TABLE_NAME=?',
+                [$database, $table]);
+            if (($engine[0]['ENGINE'] ?? '') !== 'InnoDB') throw new \RuntimeException('schema');
+            $columns = $this->db->query('SHOW FULL COLUMNS FROM ' . $this->table($database, $name))->fetch_all(MYSQLI_ASSOC);
+            $primary = [];
+            foreach ($columns as &$column) {
+                if (!preg_match('/^[a-zA-Z0-9_]+$/D', $column['Field'])) throw new \RuntimeException('column');
+                if ($column['Key'] === 'PRI') $primary[] = '`' . $column['Field'] . '`';
+                if ($write && $database === $this->target && !in_array('insert', explode(',', $column['Privileges']), true)) {
+                    $this->blockers[] = 'permission:' . $name;
+                }
+                unset($column['Privileges'], $column['Comment']);
+            }
+            unset($column);
+            if (!$primary) throw new \RuntimeException('primary');
+            $metadata[] = compact('columns', 'primary');
+        }
+        if ($metadata[0] !== $metadata[1]) throw new \RuntimeException('schema');
+        if ($write && $this->query('SELECT 1 FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=? AND EVENT_OBJECT_TABLE=?',
+            [$this->target, $table])) $this->blockers[] = 'trigger:' . $name;
+        $this->schema[$name] = $metadata[0];
+    }
+
+    private function insert(): void {
+        foreach ($this->rows as $name => $rows) {
+            if (!$rows) continue;
+            $table = $this->table($this->target, $name);
+            $columns = '`' . implode('`,`', array_keys($rows[0])) . '`';
+            $params = implode(',', array_fill(0, count($rows[0]), '?'));
+            $stmt = $this->db->prepare("INSERT INTO $table ($columns) VALUES ($params)");
+            foreach ($rows as $row) {
+                $stmt->execute(array_values($row));
+                if ($stmt->affected_rows !== 1 || $this->db->warning_count) throw new \RuntimeException('insert');
+            }
+        }
+    }
+}
