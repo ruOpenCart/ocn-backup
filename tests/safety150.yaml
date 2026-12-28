@@ -1,0 +1,29 @@
+services:
+  db:
+    extends:
+      file: entity.yaml
+      service: db
+  check:
+    image: ocn-php:8.1.34
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ../ocn_backup.ocmod:/module:ro
+      - ./safety150.php:/check.php:ro
+    tmpfs:
+      - /vault:size=32m,mode=0700
+    environment:
+      OCN_ENTITY_TEST: disposable
+      OCN_BACKUP_DIR: /vault
+      OCN_ENTITY_OFFLINE_TARGET: shop
+      OCN_ENTITY_UNDO: '1'
+      OCN_ENTITY_USER: recover
+      OCN_ENTITY_PASSWORD: ${ENTITY_PASSWORD:?}
+      OCN_RESTORE_DATABASE: trial
+      OCN_RESTORE_DIR: /tmp/trial
+      OCN_WRITERS_GUARDED: "1"
+    command: ["php", "/check.php"]
+networks:
+  default:
+    internal: true
