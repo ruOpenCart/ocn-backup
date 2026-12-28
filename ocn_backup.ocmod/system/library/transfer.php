@@ -11,6 +11,7 @@ require_once __DIR__.'/rehearsal.php';
 require_once __DIR__.'/transfer_source.php';
 require_once __DIR__.'/transfer_clone.php';
 require_once __DIR__.'/transfer_resume.php';
+require_once __DIR__.'/transfer_sql.php';
 
 final class TransferFailure extends \RuntimeException {}
 
@@ -95,7 +96,7 @@ final class Transfer {
         return $result;
     }
 
-    private function connect(array $config, string $version, bool $full): mysqli {
+    private function connect(array $config, string $version, bool $full, bool $sqlResume): mysqli {
         $name = $config['database'];
         $source = (string)getenv('OCN_DB_DATABASE');
         self::check($source !== '' && strcasecmp($name, $source) !== 0
@@ -120,7 +121,7 @@ final class Transfer {
         $need = $full ? ['SELECT','INSERT','CREATE','UPDATE','DELETE'] : ['SELECT','INSERT','CREATE'];
         self::check(!array_diff($need, $rights) && !array_diff($rights, ['SELECT','INSERT','CREATE','UPDATE','DELETE','REFERENCES','INDEX']), 'grants');
         self::check($db->query("SELECT GET_LOCK('ocn.transfer.".substr(hash('sha256', strtolower($name)),0,40)."',0)")->fetch_row()[0] === '1', 'busy');
-        self::check(!$db->query('SHOW TABLES')->num_rows, 'database_occupied');
+        if (!$sqlResume) self::check(!$db->query('SHOW TABLES')->num_rows, 'database_occupied');
         return $db;
     }
 
@@ -140,10 +141,11 @@ final class Transfer {
         }
         $tables = $request['tables'] ?? [];
         $paths = $request['files'] ?? [];
-        $resume = null;
+        $resume = $sqlResume = null;
         if (array_key_exists('resume',$request)) {
-            self::check(PHP_SAPI === 'cli' && !$full && !$tables && $paths && $request['resume'] === true,'resume');
-            $resume = new TransferResume($this->vault,$target);
+            self::check(PHP_SAPI === 'cli' && !$full && ((bool)$tables !== (bool)$paths) && $request['resume'] === true,'resume');
+            if ($tables) $sqlResume = new TransferSql($this->vault,$target);
+            else $resume = new TransferResume($this->vault,$target);
         }
         self::check(array_is_list($tables) && array_is_list($paths) && count($tables)+count($paths) <= 2048
             && ($full ? (!$tables && !$paths) : ($tables || $paths)), 'selection');
@@ -184,7 +186,7 @@ final class Transfer {
         $config = ['host'=>(string)getenv('OCN_TRANSFER_HOST'), 'port'=>(int)(getenv('OCN_TRANSFER_PORT') ?: 3306),
             'database'=>(string)getenv('OCN_TRANSFER_DATABASE'), 'user'=>(string)getenv('OCN_TRANSFER_USER'),
             'password'=>(string)getenv('OCN_TRANSFER_PASSWORD'), 'prefix'=>$this->prefix, 'url'=>$url];
-        $db = ($full || $tables) ? $this->connect($config, $base->meta['server'], $full) : null;
+        $db = ($full || $tables) ? $this->connect($config, $base->meta['server'], $full, (bool)$sqlResume) : null;
         $occupied = count(scandir($target)) !== 2 && !($resume && $resume->pending());
         $plan = [
             'mode'=>$mode,'id'=>$source->id,'profile'=>$source->meta['profile'],'consistency'=>$source->meta['consistency'],
@@ -210,11 +212,12 @@ final class Transfer {
             }
         }
         if (defined('OCN_OFFLINE_TARGET')) $plan['offline'] = true;
-        if ($resume) $plan['resume'] = true;
+        if ($resume || $sqlResume) $plan['resume'] = true;
         $confirm = hash('sha256', json_encode([$plan, $source->digest, $base->digest, $config['host'], $config['port'],
             $config['user'], fileinode($target), stat($target)['dev']], JSON_THROW_ON_ERROR));
         if (!$apply) {
             if ($resume && $plan['ready']) $plan['verified_bytes'] = $resume->run($selected,$confirm,false);
+            if ($sqlResume && $plan['ready']) $plan['verified_tables'] = $sqlResume->run($db,$source,$all,$confirm,false);
             return $plan + compact('confirm');
         }
         self::check($plan['ready'] && ($request['tested'] ?? null) === true
@@ -226,6 +229,10 @@ final class Transfer {
         }
         self::check(count(scandir($target)) === 2, 'occupied');
         if (!$full) {
+            if ($sqlResume) {
+                $reused = $sqlResume->run($db,$source,$all,$confirm,true);
+                return ['state'=>'extracted','tables'=>$all,'files'=>0,'reused_tables'=>$reused];
+            }
             if ($db) $source->extractTables($db, $all);
             if ($selected) $source->extractFiles($selected, $target);
             return ['state'=>'extracted','tables'=>$all,'files'=>count($selected)];

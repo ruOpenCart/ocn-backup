@@ -22,7 +22,7 @@ final class TransferResume {
         return file_exists($this->checkpoint) || is_link($this->checkpoint);
     }
 
-    private static function write(string $path, array $data): void {
+    public static function write(string $path, array $data): void {
         $tmp = $path.'.'.bin2hex(random_bytes(8));
         $stream = fopen($tmp,'xb');
         try {

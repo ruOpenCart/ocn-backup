@@ -1,0 +1,36 @@
+services:
+  db:
+    image: ${SQL_IMAGE:-mysql:8.4}
+    network_mode: none
+    environment:
+      MYSQL_ROOT_PASSWORD: ${SQL_PASS:?}
+      MYSQL_DATABASE: opencart
+    volumes:
+      - socket:/var/run/mysqld
+      - data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL","if command -v mariadb-admin >/dev/null; then mariadb-admin ping -h 127.0.0.1; else mysqladmin ping -h 127.0.0.1; fi"]
+      interval: 2s
+      timeout: 4s
+      retries: 45
+  test:
+    image: ocn-php:8.1.34
+    network_mode: none
+    command: ["sleep","300"]
+    volumes:
+      - socket:/var/run/mysqld
+      - ../ocn_backup.ocmod:/package:ro
+      - ./sqlbeta.php:/test.php:ro
+    environment:
+      SQL_PASS: ${SQL_PASS:?}
+      OCN_BACKUP_DIR: /tmp/vault
+      OCN_TRANSFER_DIR: /tmp/target
+      OCN_WEBROOT: /tmp/web
+      OCN_DB_DATABASE: opencart
+      OCN_PREFIX: oc_
+      OCN_TRANSFER_HOST: localhost
+      OCN_TRANSFER_DATABASE: trial
+      OCN_TRANSFER_USER: trial
+volumes:
+  socket:
+  data:
