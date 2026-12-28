@@ -26,13 +26,14 @@ try {
     }
     if ($Beta150) {
         Invoke-AcceptCompose run --rm --no-deps -e OCN_BETA_QUICK browser node shop.cjs beta-first
+        Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
         Invoke-AcceptCompose exec -T shop php /tests/betastore.php maintenance
         Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs beta-apply
         Invoke-AcceptCompose exec -T shop php /tests/betastore.php check
     } else {
         Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs
     }
-    Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
+    if (!$Beta150) { Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php }
     if ($Entity150) {
         Get-Content -Raw entity_store150.php | docker @dc exec -T -e OCN_ENTITY_TEST=disposable --user www-data shop php
         if ($LASTEXITCODE) {throw 'Entity store test failed'}

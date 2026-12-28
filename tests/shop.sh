@@ -33,7 +33,7 @@ if (getenv('OCN_ENTITY_USER')==='recover') {
     $recovery = $db->real_escape_string(getenv('OCN_ENTITY_PASSWORD'));
     $db->query("CREATE USER 'recover'@'%' IDENTIFIED BY '$recovery'");
     $db->query("GRANT SELECT ON probe.* TO 'recover'@'%'");
-    $db->query("GRANT SELECT, INSERT ON opencart.* TO 'recover'@'%'");
+    $db->query("GRANT SELECT, INSERT, DELETE ON opencart.* TO 'recover'@'%'");
 }
 PHP
 # Register languages before the first admin request populates the OpenCart cache.

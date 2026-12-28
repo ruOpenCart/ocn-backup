@@ -21,6 +21,7 @@ services:
     environment:
       ACCEPT_CASE: ${ACCEPT_CASE}
       OCN_ENTITY_OFFLINE_TARGET: opencart
+      OCN_ENTITY_UNDO: "1"
       OCN_ENTITY_USER: recover
       OCN_ENTITY_PASSWORD: ${TEST_PASSWORD}recover
   browser:

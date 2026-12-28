@@ -312,6 +312,16 @@ final class Engine {
         return $meta;
     }
 
+    // Called under whileIdle's vault lock. Never trust a client-supplied path.
+    public function assertSafetyCopy(string $id, string $digest): void {
+        $this->validateId($id);
+        $meta = $this->metadata($id);
+        $this->requireTrue(isset($this->holds()[$id]) && hash_equals($digest, $meta['sha256'])
+            && $meta['prefix'] === $this->prefix && $meta['profile'] === 'full' && $meta['consistency'] === 'frozen'
+            && hash_equals($meta['sql_sha256'], hash_file('sha256', "$this->vault/$id/data.sql")));
+        $this->files()->verify($id, $meta['files'], false);
+    }
+
     public function step(string $id, int $cursor, ?string $ticket = null): array {
         $this->validateId($id);
         return $this->locked(function () use ($id, $cursor, $ticket) {

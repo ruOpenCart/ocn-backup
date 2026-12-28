@@ -177,7 +177,7 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
         if(!id.reportValidity()||!id.value)return;
         clear();
         preview.disabled=type.disabled=id.disabled=true;
-        panel.textContent=tr('Проверка…','Checking…');
+        panel.textContent=apply?tr('Создаём полную страховочную копию и проверяем данные. Не закрывайте страницу…','Creating and verifying a full safety backup. Keep this page open…'):tr('Проверка…','Checking…');
         try{
           const data=await request(apply?'entity_apply':'entity_plan',{
             kind:type.value,record:id.value,...(apply?{token,tested:1,ocn_risk_ack:1}:{})
@@ -190,13 +190,41 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
           const grid=add(panel,'div',undefined,'bx-row');
           for(const [name,n] of Object.entries(data.tables))if(n)add(grid,'span',name+' × '+n);
           for(const item of data.files)add(panel,'small',({reuse:tr('Уже есть','Already present'),create:tr('Добавить','Add'),blocked:tr('Заблокировано','Blocked')})[item.action]+' · '+item.path);
+          if(data.checkpoint){
+            const point=add(panel,'div',undefined,'bx-safety');
+            add(point,'b',tr('Страховочная копия · защита 7 дней','Safety backup · protected for 7 days'));
+            add(point,'small',data.checkpoint.id);
+            if(done&&data.undo){
+              add(point,'p',tr('Откат удалит только добавленные строки. Файлы сохранятся. Доступно 5 минут при неизменной базе до следующей операции.','Undo removes only inserted rows. Files stay in place. Available for 5 minutes before the next operation if the database is unchanged.'));
+              const confirm=add(point,'label');
+              const agree=add(confirm,'input');agree.type='checkbox';agree.className='form-check-input';
+              confirm.append(tr('Я проверил откат на тестовом магазине, сохранил независимую копию и понимаю риск потери данных.','I tested undo on a test store, kept an independent backup and understand the risk of data loss.'));
+              const undo=button(point,tr('Откатить восстановление','Undo restore'),async()=>{
+                if(!agree.checked||undo.disabled)return;
+                undo.disabled=agree.disabled=type.disabled=id.disabled=preview.disabled=true;
+                try{
+                  const reply=await request('entity_undo',{kind:data.type,record:data.id,token:data.undo,tested:1,ocn_risk_ack:1});
+                  if(reply.state!=='undone')throw Error();
+                  panel.replaceChildren();
+                  add(panel,'b',tr('Восстановление отменено','Restore undone'),'text-success');
+                  add(panel,'p',tr('Добавленные строки удалены. Изображения и страховочная копия сохранены.','Inserted rows removed. Images and the safety backup retained.'));
+                  add(panel,'small',data.checkpoint.id);
+                  panel.dataset.state='undone';
+                }catch(e){
+                  add(point,'p',tr('Откат не подтверждён. Проверьте данные и страховочную копию перед любыми дальнейшими действиями.','Undo not confirmed. Check the data and safety backup before proceeding.'),'text-danger');
+                }finally{type.disabled=id.disabled=preview.disabled=false;}
+              },'outline-danger');
+              undo.id='bk-record-undo';undo.disabled=true;undo.classList.add('mt-3');
+              agree.onchange=()=>undo.disabled=!agree.checked;
+            }
+          }
           if(blocked){
             add(panel,'p',tr('Проверьте занятые ID, связи и изображения. Не удаляйте существующие записи для обхода проверки.','Check occupied IDs, references and images. Do not delete existing records to bypass checks.'));
             const more=add(panel,'details');
             add(more,'summary',tr('Причины блокировки','Blocking checks')+' · '+data.blockers.length);
             for(const issue of data.blockers)add(more,'small',issue);
           }else if(!done){
-            add(panel,'p',tr('Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
+            add(panel,'p',tr('Перед записью будет создана полная копия с защитой на 7 дней. Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','A full backup protected for 7 days will be created before writing. Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
             const consent=add(panel,'label');
             const ack=add(consent,'input');ack.type='checkbox';ack.className='form-check-input me-2';
             consent.append(tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию базы и файлов, остановил запись и понимаю последствия.','I tested on a test store, kept an independent database and file backup, stopped writes and understand the consequences.'));

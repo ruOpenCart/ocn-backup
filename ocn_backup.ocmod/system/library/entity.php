@@ -5,9 +5,10 @@ namespace OcnBackup;
 require_once __DIR__ . '/control_file.php';
 require_once __DIR__ . '/entity_images.php';
 require_once __DIR__ . '/entity_links.php';
+require_once __DIR__ . '/entity_undo.php';
 
 final class Entity {
-    use EntityLinks;
+    use EntityLinks, EntityUndo;
 
     private const TABLES = [
         'product' => ['product', 'product_description', 'product_image', 'product_attribute',
@@ -36,22 +37,34 @@ final class Entity {
             (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'));
     }
 
-    public static function admin(string $type, int $id, ?string $digest, string $confirmation): array {
+    public static function admin(string $type, int $id, ?string $digest, string $confirmation, ?array $undo = null): array {
         if (!defined('DIR_CATALOG') || getenv('OCN_ENTITY_OFFLINE_TARGET') !== DB_DATABASE
             || !getenv('OCN_RESTORE_DIR') || !getenv('OCN_ENTITY_PASSWORD')) throw new \InvalidArgumentException();
         $engine = Runtime::open(dirname(DIR_APPLICATION), DB_HOSTNAME, (int)DB_PORT, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PREFIX);
-        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation) {
+        $checkpoint = $undo['checkpoint'] ?? null;
+        if ($digest !== null && !$undo) {
+            $job = $engine->start('full');
+            do {
+                $job = $engine->step($job['id'], $job['cursor']);
+            } while (!in_array($job['state'], ['failed','done'], true));
+            if ($job['state'] !== 'done' || $job['consistency'] !== 'frozen') throw new \RuntimeException('safety');
+            $engine->protect($job['id'], $job['sha256'], 7);
+            $checkpoint = ['id'=>$job['id'], 'digest'=>$job['sha256']];
+        }
+        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine) {
+            if ($checkpoint) $engine->assertSafetyCopy($checkpoint['id'], $checkpoint['digest']);
             $run = static fn() => self::process((string)getenv('OCN_RESTORE_DATABASE'), DB_DATABASE, DB_PREFIX, $type, $id,
                 $digest, $confirmation, dirname(DIR_APPLICATION), getenv('OCN_RESTORE_DIR') . '/web/image',
-                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true);
+                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo);
             $result = $digest === null ? $run() : Writers::pause($run);
         });
+        if ($checkpoint) $result['checkpoint'] = $checkpoint;
         return $result;
     }
 
     private static function process(string $source, string $target, string $prefix, string $type, int $id,
         ?string $digest, string $confirmation, string $web, string $images, string $host, int $port,
-        string $user, string $password, bool $held = false): array {
+        string $user, string $password, bool $held = false, ?array $undo = null): array {
         foreach ([$source, $target, $prefix] as $name) {
             if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $name)) throw new \InvalidArgumentException();
         }
@@ -76,7 +89,9 @@ final class Entity {
             $db->begin_transaction();
             $job = new self($db, $source, $target, $prefix, $type, $id,
                 new EntityImages($images, $web));
-            return $job->execute($digest, $confirmation, [$web, $images, $host, $port]);
+            if ($held) $job->maintenance();
+            if ($undo !== null) return $job->reverseInsert($undo);
+            return $job->execute($digest, $confirmation, [$web, $images, $host, $port], $held);
         } finally {
             // Closing the dedicated session rolls back previews and uncommitted failures.
             if (isset($db)) $db->close();
@@ -84,7 +99,7 @@ final class Entity {
         }
     }
 
-    private function execute(?string $digest, string $confirmation, array $location): array {
+    private function execute(?string $digest, string $confirmation, array $location, bool $admin): array {
         $tables = [];
         $count = 0;
         foreach (self::TABLES[$this->type] as $table) {
@@ -123,7 +138,9 @@ final class Entity {
         }
         if ($digest !== null) {
             try {
+                if ($admin) $before = $this->storeDigest();
                 $this->insert();
+                if ($admin) $plan['receipt'] = ['before'=>$before,'after'=>$this->storeDigest(),'counts'=>$tables];
                 $this->images->publish();
             } catch (\Throwable $error) {
                 $this->images->cleanup();
