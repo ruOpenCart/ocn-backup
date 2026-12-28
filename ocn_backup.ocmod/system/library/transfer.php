@@ -10,6 +10,7 @@ require_once __DIR__.'/runtime.php';
 require_once __DIR__.'/rehearsal.php';
 require_once __DIR__.'/transfer_source.php';
 require_once __DIR__.'/transfer_clone.php';
+require_once __DIR__.'/transfer_resume.php';
 
 final class TransferFailure extends \RuntimeException {}
 
@@ -124,7 +125,7 @@ final class Transfer {
     }
 
     private function execute(array $request, bool $apply): array {
-        self::check(!array_diff(array_keys($request), ['id','sha256','mode','tables','files','url','confirm','tested']), 'request');
+        self::check(!array_diff(array_keys($request), ['id','sha256','mode','tables','files','url','confirm','tested','resume']), 'request');
         $mode = $request['mode'] ?? '';
         self::check(in_array($mode, ['select','move','clone'], true), 'mode');
         $full = $mode !== 'select';
@@ -139,6 +140,11 @@ final class Transfer {
         }
         $tables = $request['tables'] ?? [];
         $paths = $request['files'] ?? [];
+        $resume = null;
+        if (array_key_exists('resume',$request)) {
+            self::check(PHP_SAPI === 'cli' && !$full && !$tables && $paths && $request['resume'] === true,'resume');
+            $resume = new TransferResume($this->vault,$target);
+        }
         self::check(array_is_list($tables) && array_is_list($paths) && count($tables)+count($paths) <= 2048
             && ($full ? (!$tables && !$paths) : ($tables || $paths)), 'selection');
         $selected = $depends = $missing = [];
@@ -166,7 +172,7 @@ final class Transfer {
         $bytes = $full ? $base->meta['files']['bytes'] : array_sum(array_column($selected, 'bytes'));
         $sql = array_sum(array_column(array_intersect_key($source->ranges, array_flip($all)), 'bytes'));
         if ($clone) $sql = $base->meta['bytes'];
-        self::check(disk_free_space($target) > $bytes + 16777216
+        self::check(($resume || disk_free_space($target) > $bytes + 16777216)
             && disk_free_space($this->vault) > $sql + 16777216, 'disk');
         $url = $request['url'] ?? '';
         if ($clone && $url === 'http://127.0.0.1/') $url = 'http://127.0.0.1:49172/';
@@ -179,7 +185,7 @@ final class Transfer {
             'database'=>(string)getenv('OCN_TRANSFER_DATABASE'), 'user'=>(string)getenv('OCN_TRANSFER_USER'),
             'password'=>(string)getenv('OCN_TRANSFER_PASSWORD'), 'prefix'=>$this->prefix, 'url'=>$url];
         $db = ($full || $tables) ? $this->connect($config, $base->meta['server'], $full) : null;
-        $occupied = count(scandir($target)) !== 2;
+        $occupied = count(scandir($target)) !== 2 && !($resume && $resume->pending());
         $plan = [
             'mode'=>$mode,'id'=>$source->id,'profile'=>$source->meta['profile'],'consistency'=>$source->meta['consistency'],
             'opencart'=>$source->meta['opencart'],'server'=>$source->meta['server'],'prefix'=>$this->prefix,
@@ -204,12 +210,21 @@ final class Transfer {
             }
         }
         if (defined('OCN_OFFLINE_TARGET')) $plan['offline'] = true;
+        if ($resume) $plan['resume'] = true;
         $confirm = hash('sha256', json_encode([$plan, $source->digest, $base->digest, $config['host'], $config['port'],
             $config['user'], fileinode($target), stat($target)['dev']], JSON_THROW_ON_ERROR));
-        if (!$apply) return $plan + compact('confirm');
+        if (!$apply) {
+            if ($resume && $plan['ready']) $plan['verified_bytes'] = $resume->run($selected,$confirm,false);
+            return $plan + compact('confirm');
+        }
         self::check($plan['ready'] && ($request['tested'] ?? null) === true
             && hash_equals($confirm, $request['confirm'] ?? ''), 'confirmation');
-        self::check(count(scandir($target)) === 2 && realpath($target) === $target, 'occupied');
+        self::check(realpath($target) === $target, 'occupied');
+        if ($resume) {
+            $reused = $resume->run($selected,$confirm,true);
+            return ['state'=>'extracted','tables'=>[],'files'=>count($selected),'reused_bytes'=>$reused];
+        }
+        self::check(count(scandir($target)) === 2, 'occupied');
         if (!$full) {
             if ($db) $source->extractTables($db, $all);
             if ($selected) $source->extractFiles($selected, $target);
@@ -235,7 +250,10 @@ final class Transfer {
         }
         if ($clone) TransferSandbox::smoke($target, $url, $variant);
         else Rehearsal::smoke($target, $config, true);
-        if ($clone) $db->query("DELETE FROM ".$prefix."session");
+        if ($clone) {
+            $db->query("DELETE FROM ".$prefix."session");
+            TransferClone::checkPrivacy($db,$prefix);
+        }
         $orders = (int)$db->query("SELECT COUNT(*) FROM ".$prefix."order")->fetch_row()[0];
         self::check($orders === $source->meta['tables'][$prefix.'order']['rows']
             && $db->query('SHOW TABLES')->num_rows === count($base->ranges), 'postcheck');

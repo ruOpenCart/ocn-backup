@@ -74,10 +74,15 @@ $db->query("INSERT INTO oc_customer SET customer_id=105,firstname='PRIVATE-CANAR
 $db->query("INSERT INTO oc_address SET address_id=106,customer_id=105,address_1='PRIVATE-CANARY'");
 $db->query("INSERT INTO oc_order SET order_id=107,customer_id=105,comment='PRIVATE-CANARY'");
 $db->query("INSERT INTO oc_order_product SET order_product_id=108,order_id=107,product_id=40,name='PRIVATE-CANARY'");
+$db->query("UPDATE oc_customer SET password='PRIVATE-CANARY',token='PRIVATE-CANARY',telephone='PRIVATE-CANARY' WHERE customer_id=105");
+$db->query("UPDATE oc_order SET transaction_id='PRIVATE-CANARY',payment_method='PRIVATE-CANARY',payment_address_1='PRIVATE-CANARY' WHERE order_id=107");
+$db->query("INSERT INTO oc_setting SET store_id=0,code='payment_fixture',".chr(96)."key".chr(96)."='payment_fixture_token',value='PRIVATE-CANARY',serialized=0");
+if (getenv('RESUME150') === '1') file_put_contents('image/catalog/resume.bin',str_repeat('R',16777216));
 $db->query("INSERT INTO oc_setting SET store_id=0,code='config',".chr(96)."key".chr(96)."='config_url',value='http://shop/',serialized=0");
 file_put_contents('system/storage/upload/secret.txt', 'PRIVATE-CANARY');
 file_put_contents('image/catalog/synthetic.png','image-bytes');
 $first = snapshot();
+if (getenv('RESUME150') === '1') require '/resume150.php';
 $focused = getenv('TRANSFER_FOCUS') === '1';
 if (!$focused) {
 $move = ['mode'=>'move','url'=>'https://new.example.test/path/'] + $first;
@@ -123,7 +128,12 @@ runCli('apply',$clone + ['confirm'=>$preview['confirm'],'tested'=>true],false);
 echo "PASS isolation, interrupted clone before sanitization, refused non-empty retry\n";
 }
 target('clonetest');
+putenv('OCN_TRANSFER_DATABASE=opencart');
+runCli('plan',$clone,false);
+putenv('OCN_TRANSFER_DATABASE=clonetest');
 $result = applyPlan($clone);
+verify($db->query('SELECT password FROM oc_customer WHERE customer_id=105')->fetch_row()[0] === 'PRIVATE-CANARY'
+    && $db->query('SELECT transaction_id FROM oc_order WHERE order_id=107')->fetch_row()[0] === 'PRIVATE-CANARY','Source unchanged');
 verify(is_file('/tmp/clonetest/.ready') && !file_exists('/tmp/source-executed') && !is_file('/tmp/clonetest/web/extension/ocn_updater/install.json'), 'Seed isolation');
 verify($result['catalog'] && $result['admin_form'] && $result['orders'] === 1
     && $db->query("SELECT 1 FROM clonetest.oc_order o JOIN clonetest.oc_customer c ON o.customer_id=c.customer_id JOIN clonetest.oc_order_product p ON p.order_id=o.order_id WHERE c.customer_id=105 AND p.order_product_id=108")->num_rows === 1

@@ -1,0 +1,7 @@
+services:
+  test:
+    environment:
+      RESUME150: "1"
+      TRANSFER_FOCUS: "1"
+    volumes:
+      - ./resume150.php:/resume150.php:ro

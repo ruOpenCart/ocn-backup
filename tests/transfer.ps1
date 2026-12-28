@@ -1,4 +1,4 @@
-param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4', [ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[switch]$Preview,[switch]$Capture)
+param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4', [ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[switch]$Preview,[switch]$Capture,[switch]$Resume150)
 $ErrorActionPreference='Stop'
 if ($Capture -and !$Preview) { throw 'Use -Capture only with -Preview' }
 if ($env:TRANSFER_ZIP -and $env:TRANSFER_ZIP -notmatch '^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.zip$') { throw 'Invalid local ZIP name' }
@@ -8,6 +8,7 @@ $env:TRANSFER_PASS=[guid]::NewGuid().ToString('N').Substring(0,16)
 $env:TRANSFER_DB_IMAGE=$Image
 $project='ocntransfer'+[guid]::NewGuid().ToString('N').Substring(0,12)
 $dc=@('compose','-p',$project,'-f','transfer.yaml')
+if ($Resume150) { $dc+=@('-f','resume150.yaml') }
 if ($Preview) {
     $env:TRANSFER_CORE=if ($Variant -eq 'ai') {'stock'} else {$Variant}
     $env:TRANSFER_VARIANT=$Variant

@@ -7,9 +7,16 @@ use RuntimeException;
 
 require_once __DIR__ . '/file_index.php';
 require_once __DIR__ . '/image_pack.php';
+require_once __DIR__.'/inspect150.php';
+require_once __DIR__.'/file_progress.php';
 
 final class Files {
     use FileIndex;
+    use Inspect150;
+
+    public static function restoreProgress(string $vault): array {
+        return FileProgress::read($vault);
+    }
     private const GROUPS = ['core', 'extensions', 'themes', 'languages', 'configs', 'documents', 'images', 'logs'];
 
     public function __construct(
@@ -171,7 +178,7 @@ final class Files {
         throw new RuntimeException('files');
     }
 
-    private static function copy(string $file, string $dest, array $entry, bool $resume = false): int {
+    private static function copy(string $file, string $dest, array $entry, bool $resume = false, ?callable $report = null): int {
         self::check(self::canonical($file) && self::canonical(dirname($dest)));
         $in = fopen($file,'rb');
         $skip = 0;
@@ -190,6 +197,7 @@ final class Files {
                 self::check(fseek($in,$skip) === 0);
             }
             $remaining = $entry['bytes'] - $skip;
+            $meter = $report ? new FileProgress($entry['bytes'],$skip) : null;
             self::requireSpace(dirname($dest), $remaining);
             $out = fopen($dest,$skip ? 'ab' : 'xb');
             try {
@@ -201,6 +209,7 @@ final class Files {
                     $chunk = min(1048576,$remaining);
                     self::check(stream_copy_to_stream($in,$out,$chunk) === $chunk);
                     $remaining -= $chunk;
+                    if ($meter) $report($meter->sample($entry['bytes'] - $remaining));
                 }
                 self::check(fsync($out));
             } finally {

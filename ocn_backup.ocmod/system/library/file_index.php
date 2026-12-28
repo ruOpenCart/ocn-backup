@@ -122,6 +122,7 @@ trait FileIndex {
         $path = dirname($directory) . DIRECTORY_SEPARATOR . 'files.ndjson';
         $out = fopen($path, 'xb');
         $count = $bytes = $stored = $deleted = 0;
+        $lastReport = 0;
         $hash = hash_init('sha256');
         try {
             self::check(chmod($path,0600));
@@ -149,7 +150,17 @@ trait FileIndex {
                             unset($stale[ImagePack::name()]);
                         } else {
                             $key = hash('sha256',$name);
-                            $reused += self::copy($file,$directory . DIRECTORY_SEPARATOR . $key,$entry,isset($stale[$key]));
+                            $report = null;
+                            if ($progress && $entry['bytes'] > 1048576) {
+                                $report = static function (array $sample) use ($progress, $count, $reused, &$lastReport) {
+                                    $now = hrtime(true);
+                                    if ($now - $lastReport >= 1000000000) {
+                                        $lastReport = $now;
+                                        $progress($count - 1, $reused, $sample);
+                                    }
+                                };
+                            }
+                            $reused += self::copy($file,$directory . DIRECTORY_SEPARATOR . $key,$entry,isset($stale[$key]),$report);
                             unset($stale[$key]);
                         }
                         $stored += $entry['bytes'];

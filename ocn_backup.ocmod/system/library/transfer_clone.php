@@ -95,6 +95,10 @@ final class TransferClone {
 
     public static function populate(mysqli $db, TransferSource $source, TransferSource $seed, string $target, string $variant): array {
         self::isolated();
+        $database = $db->query('SELECT DATABASE()')->fetch_row()[0];
+        $live = (string)getenv('OCN_DB_DATABASE');
+        Transfer::check($live !== '' && is_string($database) && strcasecmp($live,$database) !== 0
+            && !$db->query('SHOW TABLES')->num_rows, 'clone_target');
         $p = $source->meta['prefix'];
         $counts = [];
         // Every other relation gets DDL only, including settings, session, user and all integration queues.
@@ -184,6 +188,7 @@ final class TransferClone {
         foreach ([['order','customer','customer_id'],['address','customer','customer_id'],['order_product','order','order_id']] as [$child,$parent,$key]) {
             Transfer::check(!$db->query("SELECT 1 FROM $p$child c LEFT JOIN $p$parent p ON c.$key=p.$key WHERE c.$key<>0 AND p.$key IS NULL LIMIT 1")->num_rows, 'clone_relation');
         }
+        self::checkPrivacy($db,$p);
         foreach (['web','web/admin','web/image','web/image/cache','storage','storage/backup','storage/cache','storage/download',
             'storage/logs','storage/marketplace','storage/session','storage/upload'] as $directory) {
             Transfer::check(mkdir("$target/$directory",0700), 'directory');
@@ -198,5 +203,22 @@ final class TransferClone {
             TransferSandbox::wrap($target,$name);
         }
         return $counts;
+    }
+
+    /** Reject unexpected writes before the first HTTP probe and again before publication. */
+    public static function checkPrivacy(mysqli $db, string $p): void {
+        foreach (['api','session','customer_token','user_token','customer_login','customer_transaction','cron','event','subscription'] as $table) {
+            Transfer::check(!$db->query("SELECT 1 FROM $p$table LIMIT 1")->num_rows,'clone_privacy');
+        }
+        foreach ([
+            'customer'=>"password<>'' OR token<>'' OR code<>'' OR ip<>'' OR status<>0 OR newsletter<>0",
+            'order'=>"transaction_id<>'' OR payment_method<>'{}' OR shipping_method<>'{}' OR payment_custom_field<>'{}' OR ip<>''"
+        ] as $table=>$forbidden) {
+            $id = $table.'_id';
+            Transfer::check(!$db->query("SELECT 1 FROM $p$table WHERE $forbidden OR telephone<>'0000000000'
+                OR email<>CONCAT('test',$id,'@example.invalid') LIMIT 1")->num_rows,'clone_privacy');
+        }
+        Transfer::check(!$db->query("SELECT 1 FROM ".$p."setting WHERE code NOT IN ('config','theme_ai_simple')
+            OR ".chr(96)."key".chr(96)." REGEXP '(smtp|payment|webhook|token|api_key|password)' LIMIT 1")->num_rows,'clone_privacy');
     }
 }
