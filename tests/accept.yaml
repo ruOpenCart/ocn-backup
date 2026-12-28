@@ -15,10 +15,14 @@ services:
       - /var/www/rehearsal:size=256m,mode=0700
     volumes:
       - ./screens/${ACCEPT_CORE}.tar:/core.tar:ro
+      - ./betastore.php:/tests/betastore.php:ro
       - ./theme8.sh:/tests/theme8.sh:ro
       - ./screens/theme8.zip:/tmp/theme8.zip:ro
     environment:
       ACCEPT_CASE: ${ACCEPT_CASE}
+      OCN_ENTITY_OFFLINE_TARGET: opencart
+      OCN_ENTITY_USER: recover
+      OCN_ENTITY_PASSWORD: ${TEST_PASSWORD}recover
   browser:
     environment:
       ACCEPT_CASE: ${ACCEPT_CASE}

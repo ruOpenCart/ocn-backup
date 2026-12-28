@@ -157,20 +157,67 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
   if(canMove){
     const help=add(box,'details',undefined,'bx-entity');
     add(help,'summary',tr('Восстановить товар, категорию или заказ','Restore a product, category or order'));
-    add(help,'p',tr('Сначала восстановите точку в отдельную базу SOURCE. На сервере задайте параметры подключения и каталог изображений. Сравните SOURCE с целевой базой TARGET.','Restore a snapshot to a separate SOURCE database. Configure connection and image paths on the server. Compare SOURCE against TARGET.'));
+    add(help,'p',box.dataset.entity==='1'
+      ?tr('Выберите запись из пробной базы. Модуль добавит её в этот магазин, только если ID свободен.','Choose a record from the trial database. It can only be added here if the ID is free.')
+      :tr('Сначала восстановите точку в отдельную базу SOURCE. На сервере задайте параметры подключения и каталог изображений. Сравните SOURCE с целевой базой TARGET.','Restore a snapshot to a separate SOURCE database. Configure connection and image paths on the server. Compare SOURCE against TARGET.'));
     const form=add(help,'div',undefined,'bx-row');
     const type=label(form,tr('Объект','Record'),node('select'));
     for(const [value,name] of [['product',tr('Товар','Product')],['category',tr('Категория','Category')],['order',tr('Заказ','Order')]]) type.add(new Option(name,value));
     const id=label(form,'ID',node('input'));
     id.type='number';id.min=1;id.max=2147483647;id.value='1';
-    const command=add(help,'code');
+    if(box.dataset.entity==='1'){
+      const preview=button(form,tr('Проверить и показать план','Review restore plan'),()=>run(false),'primary');
+      preview.id='bk-record-plan';
+      const panel=add(help,'div',undefined,'bx-plan');
+      panel.id='bk-record-result';
+      panel.setAttribute('aria-live','polite');
+      const clear=()=>{panel.replaceChildren();delete panel.dataset.state;};
+      for(const field of [type,id])field.addEventListener('input',clear);
+      async function run(apply,token){
+        if(!id.reportValidity()||!id.value)return;
+        clear();
+        preview.disabled=type.disabled=id.disabled=true;
+        panel.textContent=tr('Проверка…','Checking…');
+        try{
+          const data=await request(apply?'entity_apply':'entity_plan',{
+            kind:type.value,record:id.value,...(apply?{token,tested:1,ocn_risk_ack:1}:{})
+          });
+          panel.replaceChildren();
+          panel.dataset.state=data.state;
+          const done=data.state==='applied', blocked=data.state==='blocked';
+          add(panel,'b',done?tr('Запись восстановлена','Record restored'):blocked?tr('Восстановление заблокировано','Restore blocked'):tr('Можно восстановить','Ready to restore'),blocked?'text-danger':'text-success');
+          add(panel,'p',data.source+' → '+data.target+' · '+type.selectedOptions[0].text+' #'+data.id+' · '+tr('Строк','Rows')+' '+Object.values(data.tables).reduce((a,b)=>a+b,0));
+          const grid=add(panel,'div',undefined,'bx-row');
+          for(const [name,n] of Object.entries(data.tables))if(n)add(grid,'span',name+' × '+n);
+          for(const item of data.files)add(panel,'small',({reuse:tr('Уже есть','Already present'),create:tr('Добавить','Add'),blocked:tr('Заблокировано','Blocked')})[item.action]+' · '+item.path);
+          if(blocked){
+            add(panel,'p',tr('Проверьте занятые ID, связи и изображения. Не удаляйте существующие записи для обхода проверки.','Check occupied IDs, references and images. Do not delete existing records to bypass checks.'));
+            const more=add(panel,'details');
+            add(more,'summary',tr('Причины блокировки','Blocking checks')+' · '+data.blockers.length);
+            for(const issue of data.blockers)add(more,'small',issue);
+          }else if(!done){
+            add(panel,'p',tr('Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
+            const consent=add(panel,'label');
+            const ack=add(consent,'input');ack.type='checkbox';ack.className='form-check-input me-2';
+            consent.append(tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию базы и файлов, остановил запись и понимаю последствия.','I tested on a test store, kept an independent database and file backup, stopped writes and understand the consequences.'));
+            const submit=button(panel,tr('Восстановить запись','Restore record'),()=>run(true,data.token),'danger');
+            submit.id='bk-record-apply';submit.classList.add('mt-3','d-block');submit.disabled=true;
+            ack.onchange=()=>submit.disabled=!ack.checked;
+          }
+        }catch(e){panel.textContent=e.message+' '+tr('Сверьте результат в магазине перед повтором. Получите новый план.','Check the store before retrying. Obtain a new plan.');}
+        finally{preview.disabled=type.disabled=id.disabled=false;}
+      }
+    }else add(help,'small',tr('Для записи из админки включите обслуживание, остановите запись и настройте отдельную учётную запись на сервере.','To restore here, enable maintenance, stop writes and configure a separate database user on the server.'));
+    const cli=add(help,'details');
+    add(cli,'summary',tr('Команда CLI и просмотр JSON','CLI command and JSON preview'));
+    const command=add(cli,'code');
     const update=()=>{command.textContent=id.validity.valid&&Number(id.value)>0?
       'php system/library/cli/entities.php plan SOURCE TARGET oc_ '+type.value+' '+Number(id.value):tr('Укажите целый ID','Enter an integer ID');};
     type.onchange=id.oninput=update;update();
-    add(help,'small',tr('Команда только показывает план. Замените имена баз и префикс. Проверьте связи, конфликты и файлы. Для записи через CLI нужны независимая копия, остановка записи и явное подтверждение.','Preview only. Replace the database names and prefix. Review links, conflicts and files. CLI apply requires an independent backup, offline target and explicit confirmation.'));
-    const json=label(help,tr('Предпросмотр результата plan · JSON с сервера','Preview plan output · JSON from server'),node('input'));
+    add(cli,'small',tr('Команда только показывает план. Замените имена баз и префикс. Проверьте связи, конфликты и файлы. Для записи через CLI нужны независимая копия, остановка записи и явное подтверждение.','Preview only. Replace the database names and prefix. Review links, conflicts and files. CLI apply requires an independent backup, offline target and explicit confirmation.'));
+    const json=label(cli,tr('Предпросмотр результата plan · JSON с сервера','Preview plan output · JSON from server'),node('input'));
     json.type='file';json.accept='.json,application/json';
-    const summary=add(help,'div',undefined,'bx-plan');
+    const summary=add(cli,'div',undefined,'bx-plan');
     summary.setAttribute('aria-live','polite');
     const reset=()=>{json.value='';summary.replaceChildren();};
     type.addEventListener('change',reset);id.addEventListener('input',reset);

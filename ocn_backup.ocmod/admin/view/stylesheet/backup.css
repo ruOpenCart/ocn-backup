@@ -478,6 +478,14 @@
 #bk-tools .bx-removed { color:var(--bs-danger-text-emphasis,#be4343) }
 #bk-tools .bx-entity { border-top:1px solid var(--line); padding-top:12px; margin-top:13px }
 #bk-tools summary { cursor:pointer; color:var(--accent) }
+#bk-tools .bx-entity > .bx-row { align-items:end }
+#bk-tools .bx-entity > .bx-row button { min-height:36px }
+#bk-tools #bk-record-result label { display:flex; gap:8px; align-items:flex-start; color:inherit; cursor:pointer }
+#bk-tools #bk-record-result input[type=checkbox] { flex:0 0 16px; width:16px; height:16px; margin:1px 0 0!important }
+#bk-tools #bk-record-result[data-state=ready] { border-left:4px solid var(--accent) }
+#bk-tools #bk-record-result[data-state=applied] { border-left:4px solid var(--bs-success) }
+#bk-tools #bk-record-result[data-state=blocked] { border-left:4px solid var(--bs-danger) }
+#bk-tools .bx-entity > details { margin-top:14px }
 #bk-tools .bx-entity p { margin:12px 0 }
 #bk-tools .bx-entity code { display:block; background:var(--tint); padding:12px; margin:10px 0; color:inherit; overflow-wrap:anywhere }
 #bk-relocate { border-inline-start:3px solid var(--accent); margin:14px 0; padding-inline-start:12px }

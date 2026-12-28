@@ -1,4 +1,4 @@
-param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150)
+param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150,[switch]$Beta150)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:ACCEPT_DB=if($Engine -eq 'mysql'){'mysql:8.4'}else{'mariadb:11.4'}
@@ -24,7 +24,14 @@ try {
     if ($env:OCN_MONITOR_TEST -eq 'disposable') {
         Invoke-AcceptCompose exec -T --user www-data shop php -r '$dir="/var/www/vault/monitor"; mkdir($dir,0700);foreach(["North"=>0,"South"=>90000,"West"=>0] as $name=>$lag){$t=time()-$lag;file_put_contents("$dir/$name.json",json_encode(["at"=>$t,"backup"=>$t-1800,"tested"=>$t-600,"startup"=>"passed","free"=>16500000000,"failed"=>$name==="West"]));}'
     }
-    Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs
+    if ($Beta150) {
+        Invoke-AcceptCompose run --rm --no-deps -e OCN_BETA_QUICK browser node shop.cjs beta-first
+        Invoke-AcceptCompose exec -T shop php /tests/betastore.php maintenance
+        Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs beta-apply
+        Invoke-AcceptCompose exec -T shop php /tests/betastore.php check
+    } else {
+        Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs
+    }
     Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
     if ($Entity150) {
         Get-Content -Raw entity_store150.php | docker @dc exec -T -e OCN_ENTITY_TEST=disposable --user www-data shop php

@@ -30,39 +30,61 @@ final class Entity {
 
     public static function run(string $source, string $target, string $prefix, string $type, int $id,
         ?string $digest = null, string $confirmation = ''): array {
+        if (PHP_SAPI !== 'cli') throw new \InvalidArgumentException();
+        return self::process($source, $target, $prefix, $type, $id, $digest, $confirmation,
+            (string)getenv('OCN_WEBROOT'), (string)getenv('OCN_ENTITY_IMAGES'), (string)getenv('OCN_DB_HOST'),
+            (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'));
+    }
+
+    public static function admin(string $type, int $id, ?string $digest, string $confirmation): array {
+        if (!defined('DIR_CATALOG') || getenv('OCN_ENTITY_OFFLINE_TARGET') !== DB_DATABASE
+            || !getenv('OCN_RESTORE_DIR') || !getenv('OCN_ENTITY_PASSWORD')) throw new \InvalidArgumentException();
+        $engine = Runtime::open(dirname(DIR_APPLICATION), DB_HOSTNAME, (int)DB_PORT, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PREFIX);
+        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation) {
+            $run = static fn() => self::process((string)getenv('OCN_RESTORE_DATABASE'), DB_DATABASE, DB_PREFIX, $type, $id,
+                $digest, $confirmation, dirname(DIR_APPLICATION), getenv('OCN_RESTORE_DIR') . '/web/image',
+                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true);
+            $result = $digest === null ? $run() : Writers::pause($run);
+        });
+        return $result;
+    }
+
+    private static function process(string $source, string $target, string $prefix, string $type, int $id,
+        ?string $digest, string $confirmation, string $web, string $images, string $host, int $port,
+        string $user, string $password, bool $held = false): array {
         foreach ([$source, $target, $prefix] as $name) {
             if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $name)) throw new \InvalidArgumentException();
         }
-        $web = (string)getenv('OCN_WEBROOT');
         $vault = (string)getenv('OCN_BACKUP_DIR');
-        if (PHP_SAPI !== 'cli' || DIRECTORY_SEPARATOR !== '/' || !isset(self::TABLES[$type])
+        if (DIRECTORY_SEPARATOR !== '/' || !isset(self::TABLES[$type])
             || $id < 1 || $id > 2147483647 || strcasecmp($source, $target) === 0
             || $web === '' || $web === '/' || realpath($web) !== $web || !is_dir($web)
             || !$vault || realpath($vault) !== $vault || !is_dir($vault) || (fileperms($vault) & 0077)
-            || str_starts_with($vault . '/', $web . '/') || !getenv('OCN_DB_HOST') || !getenv('OCN_DB_USER')) {
+            || str_starts_with($vault . '/', $web . '/') || !$host || !$user) {
             throw new \InvalidArgumentException();
         }
-        $lock = ControlFile::open($vault . '/.lock', 'c');
-        if (!flock($lock, LOCK_EX | LOCK_NB)) throw new \RuntimeException('busy');
+        if (!$held) {
+            $lock = ControlFile::open($vault . '/.lock', 'c');
+            if (!flock($lock, LOCK_EX | LOCK_NB)) throw new \RuntimeException('busy');
+        }
         try {
             mysqli_report(MYSQLI_REPORT_STRICT | MYSQLI_REPORT_ERROR);
-            $db = new \mysqli(getenv('OCN_DB_HOST'), getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'),
-                $target, (int)(getenv('OCN_DB_PORT') ?: 3306));
+            $db = new \mysqli($host, $user, $password, $target, $port);
             $db->set_charset('utf8mb4');
             $db->query("SET SESSION time_zone='+00:00', sql_mode='STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO', innodb_lock_wait_timeout=10");
             $db->query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE');
             $db->begin_transaction();
             $job = new self($db, $source, $target, $prefix, $type, $id,
-                new EntityImages((string)getenv('OCN_ENTITY_IMAGES'), $web));
-            return $job->execute($digest, $confirmation);
+                new EntityImages($images, $web));
+            return $job->execute($digest, $confirmation, [$web, $images, $host, $port]);
         } finally {
             // Closing the dedicated session rolls back previews and uncommitted failures.
             if (isset($db)) $db->close();
-            fclose($lock);
+            if (isset($lock)) fclose($lock);
         }
     }
 
-    private function execute(?string $digest, string $confirmation): array {
+    private function execute(?string $digest, string $confirmation, array $location): array {
         $tables = [];
         $count = 0;
         foreach (self::TABLES[$this->type] as $table) {
@@ -90,7 +112,7 @@ final class Entity {
         $plan = ['source' => $this->source, 'target' => $this->target, 'type' => $this->type, 'id' => $this->id,
             'tables' => $tables, 'files' => array_values($this->images->files)];
         $hash = hash('sha256', serialize([$plan, $this->rows, $this->schema, $this->references,
-            getenv('OCN_WEBROOT'), getenv('OCN_ENTITY_IMAGES'), getenv('OCN_DB_HOST'), getenv('OCN_DB_PORT'),
+            $location,
             $this->query('SELECT @@hostname, @@port, CURRENT_USER()')]));
         if ($digest !== null) {
             if (!hash_equals($hash, $digest)) $this->blockers[] = 'changed';

@@ -17,7 +17,7 @@ async function run(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:1024},locale:'en-GB'});
   page.setDefaultTimeout(30000);
   const request = page.request;
-  if (process.env.ACCEPT_CASE) {
+  if (process.env.ACCEPT_CASE && process.argv[2]!=='beta-apply') {
     phase = 'storefront';
     const home = await request.get('http://shop/');
     assert.equal(home.status(),200);
@@ -36,7 +36,7 @@ async function run(browser) {
     console.log('PASS package uninstall');
     return;
   }
-  const report = ['report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  const report = ['beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
   if (!report) {
   phase = 'upload';
   const upload = await request.post(url('marketplace/installer.upload'), {multipart:{
@@ -87,11 +87,61 @@ async function run(browser) {
   const read = await login(observer,'observer');
   await observer.goto(read(route));
   const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
-  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','transfer_items','protect','undo','purge','rules','destinations']) {
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','transfer_items','protect','undo','purge','rules','destinations','entity_plan','entity_apply','budget']) {
     const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
     assert.equal(res.status(),403);
   }
   await observer.close();
+  if(process.argv[2]==='beta-apply'){
+    phase='entity blocked';
+    const fields={kind:'product',record:28};
+    assert.ok(process.env.ACCEPT_RUN);
+    const conflict=await post('entity_plan',fields);
+    assert.equal(conflict.state,'blocked');
+    assert.ok(conflict.blockers.includes('occupied:product'));
+    const erased=await request.post(url('catalog/product.delete'),{form:{'selected[]':'28'}});
+    assert.ok((await erased.json()).success);
+    phase='entity auth';
+    const plan=await post('entity_plan',fields);
+    if(plan.state!=='ready')console.log(plan.blockers);
+    assert.equal(plan.state,'ready');
+    await post('entity_apply',{...fields,token:plan.token},409);
+    await post('entity_apply',{...fields,token:plan.token,tested:1,ocn_risk_ack:1},409);
+    phase='entity UI';
+    await page.context().addCookies([{name:'language',value:'ru-ru',url:'http://shop/'}]);
+    await page.reload();
+    await openTab('copies');
+    const form=page.locator('#bk-tools .bx-entity');
+    await form.locator(':scope > summary').click();
+    await form.locator('input[type=number]').fill('28');
+    await page.click('#bk-record-plan');
+    await page.waitForSelector('#bk-record-result[data-state=ready]');
+    assert.ok(await page.isDisabled('#bk-record-apply'));
+    const consent=form.locator('input[type=checkbox]');
+    assert.ok((await consent.boundingBox()).width<=22);
+    await consent.check();
+    const capture=async name=>form.screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-record-'+name+'.png'});
+    await capture('plan');
+    await page.click('#bk-record-apply');
+    await page.waitForSelector('#bk-record-result[data-state=applied]');
+    await capture('done');
+    assert.equal((await post('entity_plan',fields)).state,'blocked');
+    await page.context().addCookies([{name:'language',value:'en-gb',url:'http://shop/'}]);
+    await page.reload();
+    await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
+    await openTab('copies');
+    await form.locator(':scope > summary').click();
+    await form.locator('input[type=number]').fill('28');
+    await page.click('#bk-record-plan');
+    await page.waitForSelector('#bk-record-result[data-state=blocked]');
+    await capture('blocked');
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await capture('mobile');
+    console.log('PASS admin entity auth, stock deletion, preview, apply, repeat, RU/EN, mobile');
+    await uninstallBeta();
+    return;
+  }
   if (process.argv[2]?.startsWith('history-')) {
     phase = 'history';
     await post('capture',{csrf:'invalid'},403);
@@ -425,6 +475,25 @@ async function run(browser) {
     const restored=await post('rules',{op:'import',revision:cfg.revision,payload,digest:proof.digest,tested:'1',ocn_risk_ack:'1'});
     assert.deepEqual(restored.settings,cfg.settings);
     console.log('PASS rule save, import preview and confirmed import');
+    if(process.argv[2]==='beta-first'){
+      phase='budget';
+      await post('entity_plan',{kind:'product',record:28},403);
+      await page.click('#bk-budget > summary');
+      await page.waitForSelector('#bk-budget-preview:enabled');
+      await page.selectOption('#bk-budget-profile','full');
+      await page.fill('#bk-budget-limit','16');
+      await page.click('#bk-budget-preview');
+      await page.waitForSelector('#bk-budget-tested');
+      assert.ok(await page.isDisabled('#bk-budget-save'));
+      await page.locator('#bk-budget').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-budget.png'});
+      await page.check('#bk-budget-tested');
+      await page.click('#bk-budget-save');
+      await page.waitForFunction(()=>document.querySelector('#bk-budget-result').textContent.includes('Лимит сохранён'));
+      assert.equal((await post('budget',{mode:'read'})).limits.full,16777216);
+      console.log('PASS limit preview, confirmation, persistence, maintenance denial');
+      assert.deepEqual(errors, []);
+      if(process.env.OCN_BETA_QUICK==='1')return;
+    }
     await openTab('overview');
     await page.locator('#bk-emergency summary').click();
     await page.locator('#bk-emergency').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-kit.png'});
@@ -469,15 +538,16 @@ async function run(browser) {
     await filesBox.locator('.bx-file').filter({hasText:'image/catalog/'}).first().waitFor();
     await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-explorer.png'});
     await page.click('#bk-browse');
-    await page.click('#bk-tools summary');
+    await page.click('#bk-tools .bx-entity > summary');
     await page.locator('#bk-tools .bx-entity select').selectOption('order');
+    await page.click('#bk-tools .bx-entity details summary');
     assert.match(await page.locator('#bk-tools code').innerText(),/order 1$/);
     const planFile=page.locator('#bk-tools input[type=file]');
     const preview={source:'probe',target:'demo',type:'order',id:1,state:'blocked',blockers:['occupied:order'],tables:{oc_order:1,oc_order_product:2,oc_order_total:3},files:[]};
     await planFile.setInputFiles({name:'preview.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(preview))});
     await page.locator('.bx-plan').filter({hasText:'occupied:order'}).waitFor();
     await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-entity.png'});
-    await page.click('#bk-tools summary');
+    await page.click('#bk-tools .bx-entity > summary');
     await page.click('#bk-migrate');
     await page.fill('#bk-xfer-url','https://new.example.test/');
     await page.locator('#bk-relocate button').last().click();
@@ -689,6 +759,10 @@ async function run(browser) {
   await shot('mobile');
   assert.equal((await post('status')).copies.length,1);
   console.log('PASS custom UI, delete, RU/EN, mobile width');
+  assert.deepEqual(errors, []);
+  if(process.argv[2]==='beta-first')return;
+  await uninstallBeta();
+  async function uninstallBeta(){
   phase = 'uninstall';
   const uninstallUrl = url('extension/module.uninstall') + '&extension=ocn_backup&code=backup';
   if (process.env.ACCEPT_RUN?.startsWith('re2local-')) {
@@ -699,9 +773,10 @@ async function run(browser) {
   const removed = await request.post(uninstallUrl,{form:{ocn_risk_ack:'1',ocn_keep:'1'}});
   assert.ok((await removed.json()).success);
   await post('start', {}, 403);
-  if(alpha) assert.ok(!(await (await page.request.get(url('common/dashboard'))).text()).includes('ocn-backup-widget'));
+  if(await root.locator('#bk-tab-overview').count()) assert.ok(!(await (await page.request.get(url('common/dashboard'))).text()).includes('ocn-backup-widget'));
   assert.deepEqual(errors, []);
   console.log('PASS uninstall, revoked create');
+  }
 }
 (async()=>{
   const executablePath = '/ms-playwright/'+fs.readdirSync('/ms-playwright').find(s=>s.startsWith('chromium-'))+'/chrome-linux64/chrome';

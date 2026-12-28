@@ -29,6 +29,12 @@ $db->query("CREATE DATABASE probe CHARACTER SET utf8mb4");
 $pass = $db->real_escape_string(getenv('OCN_RESTORE_PASSWORD'));
 $db->query("CREATE USER 'trial'@'%' IDENTIFIED BY '$pass'");
 $db->query("GRANT SELECT, INSERT, CREATE ON probe.* TO 'trial'@'%'");
+if (getenv('OCN_ENTITY_USER')==='recover') {
+    $recovery = $db->real_escape_string(getenv('OCN_ENTITY_PASSWORD'));
+    $db->query("CREATE USER 'recover'@'%' IDENTIFIED BY '$recovery'");
+    $db->query("GRANT SELECT ON probe.* TO 'recover'@'%'");
+    $db->query("GRANT SELECT, INSERT ON opencart.* TO 'recover'@'%'");
+}
 PHP
 # Register languages before the first admin request populates the OpenCart cache.
 if [[ ${ACCEPT_CASE:-} == ai ]]; then tr -d '\r' </tests/theme8.sh | bash; fi
