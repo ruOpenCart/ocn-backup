@@ -1,4 +1,6 @@
-# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.5.0-alpha.1
+# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.5.0-beta.1
+
+[Установка и проверки беты](BETA150.md) · [Возобновление SQL](SQLBETA.md) · [Лимит объёма](BUDGETBETA.md) · [Аварийные проверки](FAULTBETA.md)
 
 [Сокращённая приёмка и ограничения альфы](ALPHA150.md). Корневой установочный архив остаётся на стабильной версии 1.4.1.
 

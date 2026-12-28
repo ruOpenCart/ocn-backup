@@ -42,6 +42,6 @@ foreach (['1.1.0','1.2.0-alpha.1','1.2.0-beta.1','1.2.0-rc.1','1.2.0','1.3.0-alp
     verifyPreview(in_array($from,$meta['ocn_schema']['from'],true) && Snapshot::compatible($from,$meta['version']),'Unsupported source '.$from);
     verifyPreview(!Snapshot::compatible($meta['version'],$from),'Downgrade accepted');
 }
-verifyPreview(!Snapshot::compatible('1.5.0-alpha.2',$meta['version']),'Future writer');
+verifyPreview(!Snapshot::compatible('1.5.0-beta.2',$meta['version']),'Future writer');
 printf("PASS %s %d files, SHA-256 %s, upgrade paths and package contents verified\n",$meta['version'],$zip->numFiles,$sha);
 $zip->close();
