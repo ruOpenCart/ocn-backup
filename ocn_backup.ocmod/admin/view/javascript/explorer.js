@@ -1,0 +1,247 @@
+// All names are rendered as text. Download keys are checked against the manifest on the server.
+'use strict';
+window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,api,t}) {
+
+  const ru = !t.units.startsWith('B');
+  const tr = (r,e) => ru ? r : e;
+  const meter = p => size(p.bytes_done)+' / '+size(p.bytes_total)+' · '+p.percent+'% · '+
+    size(p.bytes_per_second)+tr('/с','/s')+' · '+(p.eta_seconds===null?tr('расчёт времени','estimating'):tr('осталось ','remaining ')+p.eta_seconds+tr(' с',' s'));
+  const box = el('tools');
+  if (!box) return {refresh(){},shortcut(){},move(){},meter};
+  const add = (parent,tag,text,cls='') => {
+    const item=node(tag,text);
+    item.className=cls;
+    parent.append(item);
+    return item;
+  };
+  const button=(parent,text,fn,cls='outline-primary')=>{
+    const b=add(parent,'button',text,'btn btn-sm btn-'+cls);
+    b.type='button'; b.onclick=fn;
+    return b;
+  };
+  const label=(parent,text,field)=>{
+    const l=add(parent,'label');
+    add(l,'span',text);
+    l.append(field);
+    field.className=field.tagName==='SELECT'?'form-select':'form-control';
+    return field;
+  };
+  const header=add(box,'div',undefined,'bx-row');
+  add(header,'h2',tr('Инструменты копии','Backup tools'));
+  const controls=add(header,'div',undefined,'bx-row');
+  const disk=add(box,'div',undefined,'bx-result');
+  disk.setAttribute('role','status');
+  if(root.dataset.create==='1'){
+    const check=button(controls,tr('Проверить хранилище','Test storage'),async()=>{
+      check.disabled=true;
+      try {
+        const d=await request('storage_test');
+        disk.replaceChildren();
+        for(const [key,name] of [['write',tr('Запись','Write')],['read',tr('Чтение','Read')],['delete',tr('Удаление','Delete')]]) {
+          add(disk,'b',name+(d[key]?' ✓':' ✕'),d[key]?'text-success':'text-danger');
+        }
+        add(disk,'span',d.free===null?tr('Место неизвестно','Free space unknown'):
+          tr('Свободно ','Free ')+size(d.free)+(d.total?' / '+size(d.total):''),d.free!==null && d.free<=16777216?'text-danger':'');
+      }catch(e){disk.textContent=e.message;}
+      finally{check.disabled=false;}
+    });
+    check.id='bk-storage-test';
+  }
+  const resume=add(box,'small');
+  let points=[], serial=0, page=0;
+  const finder=add(box,'div');
+  const toggle=button(controls,tr('Файлы и сравнение','Files and comparison'),()=>open());
+  toggle.id='bk-browse';
+  toggle.setAttribute('aria-controls','bk-file-browser');
+  finder.id='bk-file-browser';
+  finder.hidden=true;
+  toggle.setAttribute('aria-expanded','false');
+  const filters=add(finder,'div',undefined,'bx-filters');
+  const point=label(filters,tr('Снимок','Snapshot'),node('select'));
+  const base=label(filters,tr('Сравнить с','Compare with'),node('select'));
+  const search=label(filters,tr('Имя или путь','Name or path'),node('input'));
+  search.type='search'; search.maxLength=100; search.placeholder='image/catalog/';
+  const go=button(filters,tr('Найти','Search'),()=>browse(0),'primary');
+  const stats=add(finder,'div',undefined,'bx-result');
+  stats.setAttribute('role','status');
+  const list=add(finder,'div',undefined,'bx-list');
+  const pager=add(finder,'div',undefined,'bx-row');
+  const prev=button(pager,tr('Назад','Previous'),()=>browse(page-1));
+  const counter=add(pager,'span');
+  const next=button(pager,tr('Далее','Next'),()=>browse(page+1));
+  const kinds={excluded:tr('Вне состава','Outside scope'),added:tr('Добавлено','Added'),removed:tr('Удалено','Removed'),changed:tr('Изменено','Changed'),same:tr('Без изменений','Unchanged')};
+  const get=id=>points.find(p=>p.id===id);
+  const describe=p=>t[p.profile]+' · '+date(p.completed)+' · '+p.id.slice(0,6);
+  const fillBase=()=>{
+    const old=base.value;
+    base.replaceChildren(new Option(tr('Без сравнения','No comparison'),''),
+      ...points.filter(p=>p.id!==point.value).map(p=>new Option(describe(p),p.id)));
+    if(old!==point.value && get(old)) base.value=old;
+  };
+  function download(p,key) {
+    const form=node('form');
+    form.action=api;form.method='post';
+    for(const [name,value] of Object.entries({action:'single_file',csrf:root.dataset.csrf,id:p.id,digest:p.sha256,key})){
+      const input=add(form,'input');
+      input.type='hidden';input.name=name;input.value=value;
+    }
+    root.append(form);form.submit();form.remove();
+  }
+  async function browse(n){
+    const ticket=++serial, current=get(point.value), before=get(base.value);
+    list.replaceChildren();pager.hidden=true;
+    if(!current) return;
+    go.disabled=true;stats.textContent=tr('Чтение индекса…','Reading index…');
+    try{
+      const data=await request('browse',{id:current.id,digest:current.sha256,page:n,query:search.value.trim(),
+        base:before?.id||'',base_digest:before?.sha256||''});
+      if(ticket!==serial)return;
+      page=n;
+      stats.replaceChildren();
+      if(before){
+        for(const [k,v] of Object.entries(data.counts)) add(stats,'b',kinds[k]+' '+v,'bx-'+k);
+        if(data.differentScope) add(stats,'small',tr('Разный состав групп. Отсутствие в снимке не означает удаление в магазине.','Different scope. Missing files may have been excluded.'));
+      }
+      add(stats,'span',tr('Найдено ','Matches ')+data.matched);
+      for(const row of data.items){
+        const line=add(list,'div',undefined,'bx-file');
+        const name=add(line,'div');
+        if(before)add(name,'b',kinds[row.state]+' · ','bx-'+row.state);
+        add(name,'span',row.path);
+        const hash=add(name,'small','SHA-256 '+row.digest.slice(0,16)+'…');
+        hash.title=row.digest;
+        add(line,'span',size(row.bytes));
+        const allowed=box.dataset.restore==='1'||!['configs','documents','logs'].includes(row.group);
+        if(allowed) {
+          const b=button(line,tr('Скачать','Download'),()=>download((row.state==='removed'||row.fromBase)?before:current,row.key));
+          b.setAttribute('aria-label',b.textContent+' '+row.path);
+        }else add(line,'small',tr('Нужно право восстановления','Restore permission required'));
+      }
+      prev.disabled=page===0;next.disabled=(page+1)*25>=data.matched;
+      counter.textContent=(page+1)+' / '+Math.ceil(data.matched/25);
+      pager.hidden=data.matched<=25;
+    }catch(e){if(ticket===serial)stats.textContent=e.message;}
+    finally{if(ticket===serial)go.disabled=false;}
+  }
+  function open(id){
+    if(id)search.value='';
+    finder.hidden=!id&&!finder.hidden;
+    toggle.setAttribute('aria-expanded',String(!finder.hidden));
+    if(finder.hidden){++serial;return;}
+    if(id){point.value=id;fillBase();base.value='';sync();}
+    browse(0);
+    search.focus({preventScroll:true});
+    box.scrollIntoView({block:'start'});
+  }
+  point.onchange=()=>{fillBase();browse(0);};
+  base.onchange=()=>browse(0);
+  search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();browse(0);}};
+  function shortcut(actions,p){
+    button(actions,tr('Открыть файлы','Browse files'),()=>open(p.id));
+  }
+  const canMove=box.dataset.restore==='1'&&box.dataset.read==='1';
+  const wizard=button(controls,tr('Переезд','Migrate'),()=>{
+    const p=get(point.value);
+    if(!p)return;
+    transferDialog(p);
+    el('xfer-mode').value='move';el('xfer-mode').dispatchEvent(new Event('change'));
+  });
+  wizard.id='bk-migrate';
+  const full=p=>p&&p.profile==='full'&&p.consistency==='frozen'&&p.structure&&p.data;
+  function sync(){
+    wizard.hidden=!canMove;
+    wizard.disabled=!full(get(point.value));
+    wizard.title=wizard.disabled?tr('Выберите полный согласованный снимок в списке файлов','Select a consistent full snapshot in Files'):'';
+  }
+  point.addEventListener('change',sync);
+  if(canMove){
+    const help=add(box,'details',undefined,'bx-entity');
+    add(help,'summary',tr('Восстановить товар, категорию или заказ','Restore a product, category or order'));
+    add(help,'p',tr('Сначала восстановите точку в отдельную базу SOURCE. На сервере задайте параметры подключения и каталог изображений. Сравните SOURCE с целевой базой TARGET.','Restore a snapshot to a separate SOURCE database. Configure connection and image paths on the server. Compare SOURCE against TARGET.'));
+    const form=add(help,'div',undefined,'bx-row');
+    const type=label(form,tr('Объект','Record'),node('select'));
+    for(const [value,name] of [['product',tr('Товар','Product')],['category',tr('Категория','Category')],['order',tr('Заказ','Order')]]) type.add(new Option(name,value));
+    const id=label(form,'ID',node('input'));
+    id.type='number';id.min=1;id.max=2147483647;id.value='1';
+    const command=add(help,'code');
+    const update=()=>{command.textContent=id.validity.valid&&Number(id.value)>0?
+      'php system/library/cli/entities.php plan SOURCE TARGET oc_ '+type.value+' '+Number(id.value):tr('Укажите целый ID','Enter an integer ID');};
+    type.onchange=id.oninput=update;update();
+    add(help,'small',tr('Команда только показывает план. Замените имена баз и префикс. Проверьте связи, конфликты и файлы. Для записи через CLI нужны независимая копия, остановка записи и явное подтверждение.','Preview only. Replace the database names and prefix. Review links, conflicts and files. CLI apply requires an independent backup, offline target and explicit confirmation.'));
+    const json=label(help,tr('Предпросмотр результата plan · JSON с сервера','Preview plan output · JSON from server'),node('input'));
+    json.type='file';json.accept='.json,application/json';
+    const summary=add(help,'div',undefined,'bx-plan');
+    summary.setAttribute('aria-live','polite');
+    const reset=()=>{json.value='';summary.replaceChildren();};
+    type.addEventListener('change',reset);id.addEventListener('input',reset);
+    json.onchange=async()=>{
+      const file=json.files[0];
+      if(!file)return;
+      try{
+        if(file.size>1048576)throw Error();
+        const data=JSON.parse(await file.text());
+        if(json.files[0]!==file)return;
+        if(data.type!==type.value||data.id!==Number(id.value)||!['ready','blocked'].includes(data.state)||
+          !Array.isArray(data.files)||!Array.isArray(data.blockers)||!data.target||!data.source||
+          !data.tables||Array.isArray(data.tables)||Object.keys(data.tables).length>50||
+          Object.values(data.tables).some(n=>!Number.isSafeInteger(n)||n<0||n>5000)) throw Error();
+        summary.replaceChildren();
+        const blocked=data.state==='blocked'||data.blockers.length>0;
+        add(summary,'b',blocked?tr('Есть препятствия','Blocked'):tr('План подготовлен','Preview ready'),blocked?'text-danger':'text-success');
+        add(summary,'p',data.source+' → '+data.target+' · '+tr('Строк','Rows')+' '+Object.values(data.tables).reduce((a,b)=>a+b,0)+' · '+t.files+' '+data.files.length);
+        const grid=add(summary,'div',undefined,'bx-row');
+        for(const [name,count] of Object.entries(data.tables))if(count)add(grid,'span',name+' × '+count);
+        for(const issue of data.blockers.slice(0,25))add(summary,'div',String(issue),'text-danger');
+        for(const f of data.files.slice(0,25))add(summary,'small',f.action+' · '+f.path);
+        if(data.files.length>25||data.blockers.length>25)add(summary,'small',tr('Показаны первые 25. Сверьте полный план на сервере.','First 25 displayed. Review the full plan on the server.'));
+        add(summary,'small',tr('Локальный просмотр без отправки на сервер. CLI проверит план заново перед записью.','Local preview only. CLI checks the plan again before writing.'));
+      }catch(e){summary.textContent=tr('Проверьте формат, тип и ID. Максимум 1 МиБ.','Check format, type and ID. Maximum 1 MiB.');}
+    };
+  }
+  function refresh(state){
+    const p=state.restore_progress;
+    resume.hidden=!p?.state;
+    if(p?.state)resume.textContent=tr('Последняя операция CLI','Last CLI operation')+' · '+date(p.updated_at)+' · '+
+      ({verified:tr('проверено','verified'),failed:tr('ошибка','failed'),copying:tr('копирование','copying')})[p.state]+' · '+meter(p);
+    points=state.copies.filter(item=>item.files>0);
+    toggle.hidden=box.dataset.read!=='1';
+    toggle.disabled=!points.length;
+    const saved=point.value;
+    point.replaceChildren(...points.map(p=>new Option(describe(p),p.id)));
+    if(get(saved))point.value=saved;
+    fillBase();sync();
+    if(!finder.hidden){
+      if(points.length)browse(0);
+      else {++serial;finder.hidden=true;toggle.setAttribute('aria-expanded','false');}
+    }
+  }
+  let selected='',step=0;
+  function move(p,mode,destination,valid){
+    const host=el('relocate');
+    if(!host)return;
+    host.hidden=mode!=='move';
+    for(const element of el('transfer').querySelectorAll(':scope > h3, :scope > h3 + small, :scope > h3 + small + code'))element.hidden=!host.hidden;
+    if(host.hidden){selected='';return;}
+    if(selected!==p.id+destination){step=0;selected=p.id+destination;}
+    const steps=[
+      [tr('Исходная копия','Source snapshot'),describe(p)+' · '+p.tables+' '+t.tables+' · '+p.files+' '+t.files,
+        tr('Создайте независимый полный снимок. Сохраните квитанцию отдельно.','Keep an independent full snapshot and a separate receipt.')],
+      [tr('Подготовка цели','Prepare the target'),destination,
+        tr('Скачайте задание ниже. Перенесите зашифрованный экспорт и ключ разными каналами. Подготовьте пустую базу и каталог.','Download the task below. Deliver the encrypted export and key separately. Prepare an empty database and directory.')],
+      [tr('Проверка плана','Review the plan'),'php system/backup.php transfer plan < ocn-transfer.json',
+        tr('На новом сервере откройте экспорт и сверьте хеш. Сравните ожидаемые файлы и таблицы. При конфликте остановитесь.','Open the export and verify the digest on the new server. Review the files and tables. Stop on conflicts.')],
+      [tr('Пробный запуск и возврат','Trial and fallback'),tr('Заказы · Остатки · Документы','Orders · Stock · Documents'),
+        tr('Отключите платежи и письма. Проверьте витрину и вход. Перед переключением остановите запись и повторите перенос свежей точки. Сохраните прежний сервер для возврата. DNS меняется вручную.','Disable payments and email. Check storefront and login. Freeze writes and repeat with a fresh snapshot before cutover. Keep the source for fallback. DNS changes are manual.')]
+    ];
+    host.replaceChildren();
+    const [name,summary,hint]=steps[step];
+    add(host,'b',(step+1)+' / 4 · '+name);
+    add(host,'code',summary);
+    add(host,'p',hint);
+    const nav=add(host,'div',undefined,'bx-row');
+    const back=button(nav,tr('Назад','Back'),()=>{--step;move(p,mode,destination,valid);});
+    back.disabled=!step;
+    if(step<3)button(nav,tr('Далее','Next'),()=>{++step;move(p,mode,destination,valid);}).disabled=!valid;
+  }
+  return {refresh,shortcut,move,meter};
+};

@@ -87,7 +87,7 @@ async function run(browser) {
   const read = await login(observer,'observer');
   await observer.goto(read(route));
   const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
-  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','transfer_items','protect','undo','purge','rules','destinations']) {
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','transfer_items','protect','undo','purge','rules','destinations']) {
     const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
     assert.equal(res.status(),403);
   }
@@ -440,6 +440,53 @@ async function run(browser) {
   await openTab('copies');
   await page.waitForSelector('#bk-copies details');
   await shot('copies');
+  if(await page.locator('#bk-tools').count()){
+    phase='file browser';
+    const payload={id:copy.id,digest:copy.sha256};
+    await post('browse',{...payload,digest:'0'.repeat(64)},409);
+    await post('single_file',{...payload,key:'../../config.php'},409);
+    const first=await post('browse',{...payload,query:'web/index.php'});
+    assert.ok(first.items.some(row=>row.path==='web/index.php'));
+    const checkFile=async(p,row)=>{
+      const r=await request.post(url(route+'.api'),{form:{action:'single_file',csrf,id:p.id,digest:p.sha256,key:row.key}});
+      assert.equal(r.status(),200);
+      assert.ok(r.headers()['content-disposition'].startsWith('attachment;'));
+      assert.equal(require('node:crypto').createHash('sha256').update(await r.body()).digest('hex'),row.digest);
+    };
+    await checkFile(copy,first.items.find(row=>row.path==='web/index.php'));
+    const status=await post('storage_test');
+    assert.ok(status.write&&status.read&&status.delete&&status.free>0);
+    await page.click('#bk-storage-test');
+    await page.waitForFunction(()=>document.querySelector('#bk-tools .bx-result').textContent.includes('✓'));
+    await page.click('#bk-browse');
+    const filesBox=page.locator('#bk-file-browser');
+    await filesBox.locator('.bx-file').first().waitFor();
+    assert.equal(await filesBox.locator('.bx-file').count(),25);
+    await filesBox.locator('.bx-row button').last().click();
+    await filesBox.locator('.bx-row span').filter({hasText:'2 /'}).waitFor();
+    await filesBox.locator('input').fill('image/catalog/');
+    await filesBox.locator('.bx-filters button').click();
+    await filesBox.locator('.bx-file').filter({hasText:'image/catalog/'}).first().waitFor();
+    await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-explorer.png'});
+    await page.click('#bk-browse');
+    await page.click('#bk-tools summary');
+    await page.locator('#bk-tools .bx-entity select').selectOption('order');
+    assert.match(await page.locator('#bk-tools code').innerText(),/order 1$/);
+    const planFile=page.locator('#bk-tools input[type=file]');
+    const preview={source:'probe',target:'demo',type:'order',id:1,state:'blocked',blockers:['occupied:order'],tables:{oc_order:1,oc_order_product:2,oc_order_total:3},files:[]};
+    await planFile.setInputFiles({name:'preview.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(preview))});
+    await page.locator('.bx-plan').filter({hasText:'occupied:order'}).waitFor();
+    await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-entity.png'});
+    await page.click('#bk-tools summary');
+    await page.click('#bk-migrate');
+    await page.fill('#bk-xfer-url','https://new.example.test/');
+    await page.locator('#bk-relocate button').last().click();
+    await page.locator('#bk-relocate button').last().click();
+    assert.match(await page.locator('#bk-relocate').innerText(),/transfer plan/);
+    await page.locator('#bk-transfer').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-move.png'});
+    await page.click('#bk-xfer-close');
+    console.log('PASS storage, file download hash, search, pagination, digest refusal, entity command and move guide');
+  }
   phase='transfer';
   const transfer = page.locator('[data-action=transfer]').first();
   if (!await transfer.isVisible()) await page.locator('#bk-copies details summary').first().click();
@@ -515,6 +562,27 @@ async function run(browser) {
     assert.deepEqual(chain.chain,[selected.id,copy.id]);
     console.log('PASS two generation chain');
   }
+  if(await page.locator('#bk-tools').count()){
+    const fields={id:selected.id,digest:selected.sha256};
+    const result=await post('browse',{...fields,base:copy.id,base_digest:copy.sha256});
+    assert.ok(result.counts.same>0 && result.differentScope && result.counts.excluded>0 && result.counts.removed===0);
+    const row=(await post('browse',{...fields,query:'image/catalog/'})).items[0];
+    const response=await request.post(url(route+'.api'),{form:{action:'single_file',csrf,...fields,key:row.key}});
+    assert.equal(response.status(),200);
+    assert.equal(require('node:crypto').createHash('sha256').update(await response.body()).digest('hex'),row.digest);
+    await page.click('#bk-browse');
+    const browserBox=page.locator('#bk-file-browser');
+    const idle = () => browserBox.locator('button.btn-primary:enabled').first().waitFor();
+    await idle();
+    await browserBox.locator('select').first().selectOption(selected.id);
+    await idle();
+    await browserBox.locator('input').fill('');
+    await browserBox.locator('select').last().selectOption(copy.id);
+    await browserBox.locator('.bx-excluded').first().waitFor();
+    await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-file-diff.png'});
+    await page.click('#bk-browse');
+    console.log('PASS inherited image digest, file comparison and scope warning');
+  }
   await shot('chain');
   phase='calendar';
   const dayButton = page.locator('#bk-days button').first();
@@ -582,6 +650,16 @@ async function run(browser) {
   await shot('en-dark');
   await openTab('copies');
   await shot('calendar-dark');
+  if(await page.locator('#bk-tools').count()){
+    await page.click('#bk-browse');
+    await page.locator('#bk-tools .bx-file').first().waitFor();
+    await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-explorer-dark.png'});
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'explorer width');
+    await page.locator('#bk-tools').screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-explorer-mobile.png'});
+    await page.click('#bk-browse');
+    await page.setViewportSize({width:1440,height:1024});
+  }
   if(alpha) {
     await openTab('overview');
     await shot('overview-dark');

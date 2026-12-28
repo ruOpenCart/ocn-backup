@@ -1,4 +1,4 @@
-param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2)
+param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:ACCEPT_DB=if($Engine -eq 'mysql'){'mysql:8.4'}else{'mariadb:11.4'}
@@ -26,6 +26,10 @@ try {
     }
     Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs
     Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
+    if ($Entity150) {
+        Get-Content -Raw entity_store150.php | docker @dc exec -T -e OCN_ENTITY_TEST=disposable --user www-data shop php
+        if ($LASTEXITCODE) {throw 'Entity store test failed'}
+    }
     if ($RemovePackage) {
         Invoke-AcceptCompose exec -T --user www-data shop sh -ec 'cd "$OCN_BACKUP_DIR"; umask 077; find . -mindepth 2 -type f -exec sha256sum {} + > /tmp/baseline; test -s /tmp/baseline'
         Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs remove-package

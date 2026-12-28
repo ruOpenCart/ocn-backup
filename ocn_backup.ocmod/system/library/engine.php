@@ -335,7 +335,8 @@ final class Engine {
                         $this->checkpoint($job);
                     };
                     $progress(0, 0);
-                    $job['sha256'] = $this->capture($job, $progress, function (int $count, int $reused) use (&$job) {
+                    $job['sha256'] = $this->capture($job, $progress, function (int $count, int $reused, array $current = []) use (&$job) {
+                        $job['file_progress'] = $current;
                         $job['files_processed'] = $count;
                         $job['reused_bytes'] = $reused;
                         $this->checkpoint($job);
@@ -365,6 +366,8 @@ final class Engine {
             $this->checkpoint($job);
             if ($job['state'] === 'done') {
                 $this->log($id, 'create');
+                require_once __DIR__ . '/notify.php';
+                Notify::signal('completed', 'ok');
             }
             return $job;
         });
@@ -490,8 +493,54 @@ final class Engine {
         });
     }
 
-    // Return names only. The isolated destination must independently verify
-    // the manifest, dependencies and file content before any extraction.
+    public function inspectFiles(array $input, bool $download = false, bool $privileged = false): array {
+        $id = $input['id'] ?? '';
+        $this->validateId($id);
+        return $this->action($id, $download ? 'download' : 'inspect', function () use ($input, $id, $download, $privileged) {
+            $read = function (string $key, string $digest): array {
+                $this->validateId($key);
+                $meta = $this->metadata($key);
+                $this->requireTrue($meta['prefix']===$this->prefix && hash_equals($meta['sha256'],$digest)
+                    && !empty($meta['files']) && Snapshot::compatible($meta['package'],$this->version));
+                return $meta;
+            };
+            $point = $read($id,$input['digest'] ?? '');
+            if ($download) return $this->files()->openItem($point,$input['key'] ?? '',$privileged);
+            $before = empty($input['base']) ? null : $read($input['base'],$input['base_digest'] ?? '');
+            $page = filter_var($input['page'] ?? 0,FILTER_VALIDATE_INT);
+            $this->requireTrue($page!==false);
+            return $this->files()->browse($point,$before,trim($input['query'] ?? ''),$page);
+        });
+    }
+
+    public function storageTest(): array {
+        return $this->locked(function () {
+            $name = $this->vault.'/.probe-'.bin2hex(random_bytes(12));
+            $sample = random_bytes(32);
+            $result = ['write'=>false,'read'=>false,'delete'=>false,'free'=>null,'total'=>null];
+            $out = null;
+            try {
+                $out = fopen($name,'xb');
+                $result['write'] = fwrite($out,$sample)===32 && fsync($out);
+                $result['read'] = $result['write'] && file_get_contents($name)===$sample;
+            } catch (Throwable) {
+                // Keep the last completed step for the operator.
+            } finally {
+                if (is_resource($out)) {
+                    fclose($out);
+                    try { $result['delete'] = unlink($name); } catch (Throwable) {}
+                }
+            }
+            foreach (['free'=>'disk_free_space','total'=>'disk_total_space'] as $key=>$fn) {
+                try {
+                    $value = $fn($this->vault);
+                    if ($value!==false) $result[$key]=(int)$value;
+                } catch (Throwable) {}
+            }
+            return $result;
+        });
+    }
+
     public function transferItems(string $id, string $digest, string $kind, string $search): array {
         $this->validateId($id);
         $this->requireTrue(in_array($kind, ['tables','files'], true) && strlen($search) <= 256);

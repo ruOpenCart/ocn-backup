@@ -489,7 +489,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'destinations' => $this->allowed('cloud') && $this->allowed('download') ? 'schedule' : null,
             'protect', 'undo', 'purge' => 'delete',
             'history', 'capture', 'changes', 'diff' => 'history',
-            'compare', 'chain' => 'download',
+            'compare', 'chain', 'browse', 'single_file' => 'download',
+            'storage_test' => 'create',
             'transfer_items' => $this->allowed('restore') ? 'download' : null,
             'download', 'restore', 'delete' => $action,
             'status', 'preview', 'diagnostics' => '',
@@ -532,6 +533,15 @@ final class Backup extends \Opencart\System\Engine\Controller {
             $id = $post['id'] ?? '';
             $profile = $post['profile'] ?? 'database';
             $selection = $post['selection'] ?? [];
+            if ($action === 'single_file') {
+                [$stream,$name] = $engine->inspectFiles($post,true,$this->allowed('restore'));
+                header('Cache-Control: private, no-store');
+                header('X-Content-Type-Options: nosniff');
+                header('Content-Type: application/octet-stream');
+                header("Content-Disposition: attachment; filename=\"backup-file.bin\"; filename*=UTF-8''".$name);
+                try { fpassthru($stream); } finally { fclose($stream); }
+                return;
+            }
             if ($action === 'download') {
                 $format = $post['format'] ?? 'data.sql';
                 $file = fopen($engine->download($id, $format), 'rb');
@@ -571,6 +581,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'preview' => $engine->preview($profile, $selection, $post),
                 'start' => $engine->start($profile, $selection, $post),
                 'transfer_items' => $engine->transferItems($id, $post['digest'] ?? '', $post['kind'] ?? '', trim($post['search'] ?? '')),
+                'browse' => $engine->inspectFiles($post),
+                'storage_test' => $engine->storageTest(),
                 'compare' => $engine->compare($post['base'] ?? '', $id, $post['base_digest'] ?? '', $post['digest'] ?? ''),
                 'chain' => $engine->chain((string)($post['id'] ?? '')),
                 'status' => $engine->overview() + ['fleet'=>$this->allowed('schedule') ? Monitor::fleet() : [], 'schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
@@ -600,6 +612,9 @@ final class Backup extends \Opencart\System\Engine\Controller {
             }
             if ($action === 'schedule' || $action === 'acknowledge') {
                 $result += $schedule->status();
+            }
+            if ($action === 'status' && $this->allowed('restore')) {
+                $result['restore_progress'] = \OcnBackup\Files::restoreProgress(getenv('OCN_BACKUP_DIR'));
             }
             if ($action === 'status' && !$this->allowed('delete')) unset($result['trash']);
             if ($action === 'preview' && $profile === 'custom') {

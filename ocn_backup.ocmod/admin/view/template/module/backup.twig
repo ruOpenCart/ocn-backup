@@ -136,6 +136,9 @@
       </div>
     </div>
     <div role="tabpanel" id="bk-page-copies" aria-labelledby="bk-tab-copies" tabindex="0" hidden>
+      {% if can_create or can_download %}
+      <section id="bk-tools" class="bk-history" data-read="{{ can_download ? 1 : 0 }}" data-restore="{{ can_restore ? 1 : 0 }}"></section>
+      {% endif %}
       <div class="bk-catalog">
         <section class="bk-calendar" aria-label="{{ t.calendar_title }}">
           <h2><i class="fa-regular fa-calendar" aria-hidden="true"></i>{{ t.calendar_title }}</h2>
@@ -545,6 +548,7 @@
           </ul>
         </section>
       </div>
+      <div id="bk-relocate" hidden></div>
       <div id="bk-xfer-choose">
         <label for="bk-xfer-kind">{{ t.transfer_content }}</label>
         <div class="bk-xfer-search">
@@ -573,7 +577,7 @@
       {% if can_delete %}<button type="button" class="btn btn-outline-secondary btn-sm" data-action="protect"><i class="fa-solid fa-lock"></i> {{ t.protect }}</button><button type="button" class="btn btn-outline-danger btn-sm" data-action="delete" aria-label="{{ t.recycle }}" title="{{ t.recycle }}"><i class="fa-solid fa-trash-can"></i></button>{% endif %}
     </template>
   </div>
-  {% for bundle in ['overview','rules','destinations'] %}
+  {% for bundle in ['overview','rules','destinations','explorer'] %}
     <script src="../extension/ocn_backup/admin/view/javascript/{{ bundle }}.js?v={{ version|url_encode }}"></script>
   {% endfor %}
   <script src="../extension/ocn_backup/admin/view/javascript/backup.js?v={{ version|url_encode }}&amp;ui=13"></script>

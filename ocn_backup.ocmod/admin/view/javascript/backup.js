@@ -199,6 +199,7 @@
     controls();
   }
 
+  const tools = window.ocnExplorer({root, el, node, request, size, date, transferDialog, api, t});
   function progress(value) {
     job = value;
     el('task').hidden = !job;
@@ -206,10 +207,13 @@
       const reason = job.error === 'database' ? 'db_error' : job.error;
       el('state').textContent = t[job.state] + (reason ? ' · ' + (t[reason] || t.error) : '');
       el('progress').textContent = job.processed + ' / ' + job.total + ' · ' + size(job.bytes) + ' · ' + date(job.heartbeat);
+      if (job.state==='running' && job.file_progress?.bytes_total) {
+        el('progress').textContent = tools.meter(job.file_progress);
+      }
       const progress = job.state === 'verifying'
         ? 90 + 10 * job.verified / Math.max(job.bytes, 1)
         : 90 * job.processed / Math.max(job.total, 1);
-      root.querySelector('progress').value = job.state === 'done' ? 100 : progress;
+      root.querySelector('progress').value = job.state === 'done' ? 100 : Math.min(99,progress);
     }
     controls();
   }
@@ -768,6 +772,7 @@
   async function refresh() {
     const state = await request('status');
     document.dispatchEvent(new CustomEvent('bk-summary',{detail:state}));
+    tools.refresh(state);
     showCloud(state.cloud);
     showCloudQueue(state.cloud?.queue, state.copies, state.schedule, state.cloud?.providers);
     el('tab-cloud').hidden = !state.cloud;
@@ -824,6 +829,7 @@
         button.onclick = () => perform(button.dataset.action, copy.id, button.dataset.format);
       });
       if (download && copy.files) {
+        tools.shortcut(actions,copy);
         const ru=locale==='ru-RU';
         const check=node('button',ru?'Проверить цепочку':'Check chain');
         check.type='button';
@@ -889,6 +895,7 @@
       const isolated = port >= 1024 && port <= 65535 && port !== 4360 && !(port >= 4382 && port <= 4390);
       const valid = /^https?:\/\/[a-zA-Z0-9.-]+(?::[0-9]{1,5})?\/(?:[a-zA-Z0-9_-]+\/)*$/.test(destination)
         && url.validity.valid && (mode.value!=='clone' || isolated);
+      tools.move(copy,mode.value,destination,valid && full);
       save.disabled = mode.value==='select' ? !total || total>2048 : !valid || !full;
       if (mode.value!=='select') message.textContent = destination && !valid ? t.transfer_invalid : '';
     }
