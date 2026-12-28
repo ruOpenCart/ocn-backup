@@ -1,4 +1,6 @@
-# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.5.0-beta.1
+# <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.5.0-rc.1
+
+[Страховочная копия, быстрый откат и проверка 1.5.0-rc.1](RC150.md) · [План](PLAN.md)
 
 [Установка и проверки беты](BETA150.md) · [Возобновление SQL](SQLBETA.md) · [Лимит объёма](BUDGETBETA.md) · [Аварийные проверки](FAULTBETA.md)
 
