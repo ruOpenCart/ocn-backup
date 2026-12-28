@@ -12,7 +12,7 @@ module.exports=async ({page,post,form,fields,capture,url})=>{
   await page.click('#bk-record-undo');
   assert.equal((await action).status(),200);
   await page.waitForSelector('#bk-record-result[data-state=undone]');
-  await capture('undo');
+  await capture(fields.kind+'-undo');
   assert.equal((await post('entity_plan',fields)).state,'ready');
   await page.click('#bk-record-plan');
   await page.waitForSelector('#bk-record-result[data-state=ready]');
@@ -20,6 +20,8 @@ module.exports=async ({page,post,form,fields,capture,url})=>{
   await page.click('#bk-record-apply');
   await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
   assert.notEqual(await safety.locator('small').first().innerText(),id);
+  console.log('PASS protected full backup, denied deletion, undo, reapply',fields.kind);
+  if(fields.kind!=='product')return;
   const extra=await page.request.post(url('catalog/manufacturer.save'),{form:{name:'RC safety fixture',sort_order:0,image:''}});
   assert.ok((await extra.json()).success);
   await safety.locator('input').check();
@@ -28,5 +30,5 @@ module.exports=async ({page,post,form,fields,capture,url})=>{
   assert.equal((await changed).status(),409);
   assert.equal((await post('entity_plan',fields)).state,'blocked');
   console.log('PASS later database change prevents undo');
-  console.log('PASS seven-day protected full backup, denied deletion, undo, reapply');
+
 };

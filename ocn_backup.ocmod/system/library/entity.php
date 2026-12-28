@@ -40,6 +40,10 @@ final class Entity {
     public static function admin(string $type, int $id, ?string $digest, string $confirmation, ?array $undo = null): array {
         if (!defined('DIR_CATALOG') || getenv('OCN_ENTITY_OFFLINE_TARGET') !== DB_DATABASE
             || !getenv('OCN_RESTORE_DIR') || !getenv('OCN_ENTITY_PASSWORD')) throw new \InvalidArgumentException();
+        if (!isset(self::TABLES[$type]) || $id < 1 || ($undo !== null && ($digest === null
+            || getenv('OCN_ENTITY_UNDO') !== '1' || empty($undo['checkpoint'])))
+            || ($digest !== null && ($confirmation !== 'TESTED_BACKED_UP_OFFLINE'
+            || !preg_match('/^[a-f0-9]{64}$/D', $digest)))) throw new \InvalidArgumentException();
         $engine = Runtime::open(dirname(DIR_APPLICATION), DB_HOSTNAME, (int)DB_PORT, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PREFIX);
         $checkpoint = $undo['checkpoint'] ?? null;
         if ($digest !== null && !$undo) {
@@ -55,7 +59,7 @@ final class Entity {
             if ($checkpoint) $engine->assertSafetyCopy($checkpoint['id'], $checkpoint['digest']);
             $run = static fn() => self::process((string)getenv('OCN_RESTORE_DATABASE'), DB_DATABASE, DB_PREFIX, $type, $id,
                 $digest, $confirmation, dirname(DIR_APPLICATION), getenv('OCN_RESTORE_DIR') . '/web/image',
-                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo);
+                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo, $engine);
             $result = $digest === null ? $run() : Writers::pause($run);
         });
         if ($checkpoint) $result['checkpoint'] = $checkpoint;
@@ -64,7 +68,7 @@ final class Entity {
 
     private static function process(string $source, string $target, string $prefix, string $type, int $id,
         ?string $digest, string $confirmation, string $web, string $images, string $host, int $port,
-        string $user, string $password, bool $held = false, ?array $undo = null): array {
+        string $user, string $password, bool $held = false, ?array $undo = null, ?Engine $engine = null): array {
         foreach ([$source, $target, $prefix] as $name) {
             if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $name)) throw new \InvalidArgumentException();
         }
@@ -89,7 +93,15 @@ final class Entity {
             $db->begin_transaction();
             $job = new self($db, $source, $target, $prefix, $type, $id,
                 new EntityImages($images, $web));
-            if ($held) $job->maintenance();
+            if ($held) {
+                $job->maintenance();
+                $names = [];
+                foreach (self::TABLES[$type] as $table) {
+                    $names[] = $prefix.$table;
+                    $db->query('SELECT 1 FROM ' . $job->table($target, $table) . ' LIMIT 0')->free();
+                }
+                $engine->assertEntityTriggers($names);
+            }
             if ($undo !== null) return $job->reverseInsert($undo);
             return $job->execute($digest, $confirmation, [$web, $images, $host, $port], $held);
         } finally {
@@ -189,6 +201,7 @@ final class Entity {
             $primary = [];
             foreach ($columns as &$column) {
                 if (!preg_match('/^[a-zA-Z0-9_]+$/D', $column['Field'])) throw new \RuntimeException('column');
+                if (preg_match('/VIRTUAL|STORED|PERSISTENT|INVISIBLE/i', $column['Extra'])) throw new \RuntimeException('column');
                 if ($column['Key'] === 'PRI') $primary[] = '`' . $column['Field'] . '`';
                 if ($write && $database === $this->target && !in_array('insert', explode(',', $column['Privileges']), true)) {
                     $this->blockers[] = 'permission:' . $name;

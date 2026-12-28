@@ -312,6 +312,26 @@ final class Engine {
         return $meta;
     }
 
+    // The limited INSERT account cannot prove the absence of hidden triggers.
+    // Check the store connection separately while the restore session pins the tables.
+    public function assertEntityTriggers(array $tables): void {
+        $schema = $this->db->query('SELECT DATABASE()')->fetch_row()[0];
+        $this->requireTrue((bool)preg_match('/^[A-Za-z0-9_]+$/D', $schema), 'metadata');
+        $visible = false;
+        foreach ($this->db->query('SHOW GRANTS')->fetch_all() as [$grant]) {
+            $this->requireTrue(!preg_match('/^REVOKE /i', $grant), 'metadata');
+            if (!preg_match('/^GRANT ([A-Z_ ,]+) ON (\*\.\*|`[a-zA-Z0-9_]+`\.\*) TO /i', $grant, $m)) continue;
+            if ($m[2] !== '*.*' && $m[2] !== "`$schema`.*") continue;
+            if ($m[1] === 'ALL PRIVILEGES' || in_array('TRIGGER', array_map('trim', explode(',', $m[1])), true)) {
+                $visible = true;
+            }
+        }
+        $this->requireTrue($visible, 'metadata');
+        foreach ($this->db->query('SHOW TRIGGERS') as $trigger) {
+            $this->requireTrue(!in_array($trigger['Table'], $tables, true), 'trigger');
+        }
+    }
+
     // Called under whileIdle's vault lock. Never trust a client-supplied path.
     public function assertSafetyCopy(string $id, string $digest): void {
         $this->validateId($id);

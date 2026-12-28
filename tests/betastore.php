@@ -6,6 +6,21 @@ mysqli_report(MYSQLI_REPORT_STRICT|MYSQLI_REPORT_ERROR);
 $db=new mysqli('db','root',getenv('TEST_PASSWORD'),'opencart');
 $db->set_charset('utf8mb4');
 if ($argv[1]==='maintenance') {
+    require_once '/var/www/html/extension/ocn_backup/system/library/engine.php';
+    $engine = new \OcnBackup\Engine($db,getenv('OCN_BACKUP_DIR'),'1.5.0','oc_');
+    $limited = new mysqli('db',getenv('OCN_ENTITY_USER'),getenv('OCN_ENTITY_PASSWORD'),'opencart');
+    $limitedEngine = new \OcnBackup\Engine($limited,getenv('OCN_BACKUP_DIR'),'1.5.0','oc_');
+    $denied = static function ($engine,$expected) {
+        try { $engine->assertEntityTriggers(['oc_product']); }
+        catch (RuntimeException $e) { if ($e->getMessage()===$expected) return; throw $e; }
+        throw new RuntimeException('Missing trigger guard');
+    };
+    $engine->assertEntityTriggers(['oc_product']);
+    $denied($limitedEngine,'metadata');
+    $db->query('CREATE TRIGGER ocn_test_safety BEFORE INSERT ON oc_product FOR EACH ROW SET NEW.status=NEW.status');
+    try { $denied($engine,'trigger'); }
+    finally { $db->query('DROP TRIGGER ocn_test_safety'); }
+    echo "PASS limited metadata and trigger denied\n";
     $db->begin_transaction();
     // The parent exists on both sides. Only the trial database has the child and the order.
     foreach (['opencart','probe'] as $base) {

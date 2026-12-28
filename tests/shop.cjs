@@ -162,6 +162,8 @@ async function run(browser) {
       await page.click('#bk-record-apply');
       await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
       await capture(kind+'-done');
+      phase=kind+' undo';
+      await require('./undo.cjs')({page,post,form,fields:{kind,record},capture,url});
       phase=kind+' repeat';
       const repeat=await post('entity_plan',{kind,record});
       assert.equal(repeat.state,'blocked');

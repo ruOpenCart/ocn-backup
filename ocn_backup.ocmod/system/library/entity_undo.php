@@ -11,6 +11,13 @@ trait EntityUndo {
         hash_update($hash, serialize([$this->target, $this->prefix, $this->type, $this->id, DB_HOSTNAME, DB_PORT]));
         $tables = $this->db->query("SHOW FULL TABLES WHERE Table_type='BASE TABLE'")->fetch_all();
         sort($tables);
+        $metadata = $this->db->query('SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, EXTRA FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION');
+        foreach ($metadata as $column) {
+            if (!str_starts_with($column['TABLE_NAME'], $this->prefix)) continue;
+            if (stripos($column['EXTRA'], 'INVISIBLE') !== false) throw new \RuntimeException('column');
+            hash_update($hash, serialize($column));
+        }
         foreach ($tables as [$name]) {
             if (!str_starts_with($name, $this->prefix) || $name === $this->prefix.'session') continue;
             if (!preg_match('/^[a-zA-Z0-9_]+$/D', $name)) throw new \RuntimeException('name');
