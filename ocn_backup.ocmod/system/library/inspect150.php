@@ -21,6 +21,33 @@ trait Inspect150 {
         self::check($count === $files['count']);
     }
 
+    // Called after chain verification, without retaining either file index in memory.
+    public function groupReport(string $id, array $files): array {
+        $groups=[];
+        foreach ($files['groups'] as $name=>$totals) {
+            self::check(in_array($name,self::GROUPS,true));
+            $groups[$name]=$totals+['stored'=>0,'inherited'=>0,'removed'=>0];
+        }
+        $previous=new \EmptyIterator();
+        if ($files['parent']!=='') {
+            $dir=$this->vault.'/'.$files['parent'];
+            $raw=file_get_contents($dir.'/manifest.json');
+            self::check(hash_equals($files['parent_sha256'],hash('sha256',$raw)));
+            $previous=self::entries($dir,json_decode($raw,true,512,JSON_THROW_ON_ERROR)['files']);
+        }
+        foreach (self::merge($previous,self::entries($this->vault.'/'.$id,$files)) as [$old,$new]) {
+            if ($new===null) {
+                if (isset($groups[$old['group']])) ++$groups[$old['group']]['removed'];
+            } elseif ($new['source']===$id) {
+                $groups[$new['group']]['stored']+=$new['bytes'];
+            } else {
+                ++$groups[$new['group']]['inherited'];
+            }
+        }
+        self::check(array_sum(array_column($groups,'stored'))===$files['stored_bytes']);
+        return $groups;
+    }
+
     public function browse(array $point, ?array $before, string $query, int $page): array {
         self::check(strlen($query)<=256 && $page>=0 && $page<=10000000);
         $after = $this->indexed($point);

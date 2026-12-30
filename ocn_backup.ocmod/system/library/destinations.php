@@ -75,12 +75,16 @@ final class Destinations {
         }
     }
 
+    public static function selected(string $dir): bool {
+        return !empty(self::read($dir)['selected']);
+    }
+
     public static function pending(string $dir, string $id): bool {
         return !empty(self::read($dir)['queue'][$id]);
     }
 
     public static function enqueue(string $dir, array $job): void {
-        if (!isset($job['automatic']) || !self::read($dir)['selected']) return;
+        if (!isset($job['automatic']) || !empty($job['parent']) || !self::selected($dir)) return;
         self::check(in_array($job['profile'], ['full','database'], true)
             && in_array($job['consistency'], ['frozen','innodb-data-only'], true)
             && !empty($job['structure']) && !empty($job['data']));

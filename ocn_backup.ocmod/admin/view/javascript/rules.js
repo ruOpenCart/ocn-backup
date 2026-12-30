@@ -139,7 +139,7 @@ document.addEventListener('bk-ready', ({detail:{api,ru,refresh}}) => {
       const {settings,digest} = await api('rules',{op:'preview',payload});
       const main = settings.main;
       const summary = [profiles[main.profile],main.time+' UTC',tr('Дней','Days')+' '+main.daily,
-        tr('Недель','Weeks')+' '+main.weekly,tr('Проба, дней','Trial, days')+' '+main.probe_days];
+        tr('Недель','Weeks')+' '+main.weekly,tr('Проба, дней','Trial, days')+' '+main.probe_days, tr('Длина цепочки','Chain length')+' '+(main.chain_span||1)];
       preview.append(el('p',summary.join(' · ')));
       settings.rules.forEach(r=>preview.append(el('p',[r.enabled?tr('Вкл.','On'):tr('Выкл.','Off'),profiles[r.profile],periods[r.period],
         r.period==='week'?days[r.day-1]:r.period==='month'?r.day:'',r.time+' UTC'].filter(Boolean).join(' · '))));

@@ -1,4 +1,4 @@
-param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150,[switch]$Beta150,[switch]$Safety160,[switch]$Fields160,[switch]$Extra160,[switch]$File160)
+param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150,[switch]$Beta150,[switch]$Safety160,[switch]$Fields160,[switch]$Extra160,[switch]$File160,[switch]$Chain160)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:ACCEPT_DB=if($Engine -eq 'mysql'){'mysql:8.4'}else{'mariadb:11.4'}
@@ -13,7 +13,7 @@ if ($CurrentRE2 -and $Variant -eq 're2') {
 $env:TEST_PASSWORD = [guid]::NewGuid().ToString('N').Substring(0,16)
 $env:PW_MODULES = (Resolve-Path ../../theme/build/qa/node_modules).Path
 $p = 'bkaccept' + [guid]::NewGuid().ToString('N').Substring(0,10)
-if ($Fields160 -or $Extra160 -or $File160) { $Safety160=$true }
+if ($Fields160 -or $Extra160 -or $File160 -or $Chain160) { $Safety160=$true }
 if ($Safety160) {
     $p=$env:OCN_PROJECT
     if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') {throw 'Use docker/ports.php backup temp vanilla'}
@@ -37,8 +37,12 @@ try {
         Invoke-AcceptCompose run --rm --no-deps -e OCN_BETA_QUICK browser node shop.cjs $first
         Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
         Invoke-AcceptCompose exec -T shop php /tests/betastore.php maintenance
-        Invoke-AcceptCompose exec -d --user www-data shop sh -ec 'export OCN_WEBROOT=/var/www/html OCN_CORE_VERSION=4.1.0.4 OCN_DB_HOST=db OCN_DB_USER=root OCN_DB_PASSWORD="$TEST_PASSWORD"; while sleep 1; do if grep -q "pending" /var/www/vault/job.json; then php extension/ocn_backup/system/backup.php worker opencart oc_ >/dev/null || true; fi; done'
-        if ($File160) {
+        if (!$Chain160) { Invoke-AcceptCompose exec -d --user www-data shop sh -ec 'export OCN_WEBROOT=/var/www/html OCN_CORE_VERSION=4.1.0.4 OCN_DB_HOST=db OCN_DB_USER=root OCN_DB_PASSWORD="$TEST_PASSWORD"; while sleep 1; do if grep -q "pending" /var/www/vault/job.json; then php extension/ocn_backup/system/backup.php worker opencart oc_ >/dev/null || true; fi; done' }
+        if ($Chain160) {
+            Invoke-AcceptCompose cp chain160.php shop:/tests/chain160.php
+            Invoke-AcceptCompose exec -T --user www-data shop php /tests/chain160.php
+            Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs chain160
+        } elseif ($File160) {
             Invoke-AcceptCompose cp file160.php shop:/tests/file160.php
             Invoke-AcceptCompose exec -T --user www-data shop php /tests/file160.php setup
             Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs file160

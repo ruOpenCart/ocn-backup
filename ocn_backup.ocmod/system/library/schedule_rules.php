@@ -28,10 +28,11 @@ trait ScheduleRules {
         self::exact($input, ['format','main','rules']);
         if ($input['format'] !== 'ocn.schedule.1' || !is_array($input['rules']) || !array_is_list($input['rules'])
             || count($input['rules']) > 12) throw new RuntimeException('settings');
+        if (is_array($input['main'])) $input['main']+=['chain_span'=>1];
         $main = $input['main'];
         self::exact($main, self::MAIN_FIELDS);
         self::profile($main);
-        if (!is_int($main['daily']) || $main['daily'] < 1 || $main['daily'] > 31
+        if (!in_array($main['chain_span'],[1,3,7,14],true) || !is_int($main['daily']) || $main['daily'] < 1 || $main['daily'] > 31
             || !is_int($main['weekly']) || $main['weekly'] < 0 || $main['weekly'] > 12
             || !in_array($main['probe_days'], [0,1,7,30], true)) throw new RuntimeException('settings');
         $unique = [];

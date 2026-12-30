@@ -254,6 +254,9 @@ final class Engine {
                 return $previous;
             }
             $this->requireTrue(!$previous || in_array($previous['state'], ['done', 'failed'], true), 'busy');
+            if ($automatic!==null && $profile==='full') {
+                $input['parent']=$this->automaticParent($input['chain_span']??1);
+            }
             $plan = $this->preview($profile, $selection, $input);
             $this->requireTrue($plan['runnable']);
             $engines = [];
@@ -270,6 +273,11 @@ final class Engine {
                 'cursor' => 0, 'state' => 'pending', 'processed' => 0, 'total' => count($engines),
                 'bytes' => 0, 'verified' => 0
             ];
+            if ($job['parent']!=='') {
+                $base=$this->metadata($job['parent']);
+                $this->requireTrue($base['prefix']===$this->prefix && Snapshot::compatible($base['package'],$this->version));
+                $job['parent_digest']=$base['sha256'];
+            }
             if ($ticket !== null) {
                 $job['point_ticket'] = $ticket;
                 $job['files_total'] = $plan['files']['count'] ?? 0;
@@ -436,6 +444,26 @@ final class Engine {
         });
     }
 
+    // Files::capture verifies the file chain. Check the SQL and sidecars too,
+    // including a parent that changed while the worker was waiting.
+    private function verifyAncestors(string $id, string $expected): void {
+        $seen=[];
+        $index=$this->load('.automatic.json')??[];
+        while ($id!=='') {
+            $this->validateId($id);
+            $this->requireTrue(!isset($seen[$id]) && count($seen)<127);
+            $seen[$id]=true;
+            $meta=$this->metadata($id);
+            $dir=$this->vault.'/'.$id;
+            $this->requireTrue($meta['prefix']===$this->prefix && hash_equals($expected,$meta['sha256'])
+                && (!isset($index[$id]) || hash_equals($index[$id]['sha256'],$meta['sha256']))
+                && hash_equals($meta['sql_sha256'],hash_file('sha256',"$dir/data.sql")));
+            Snapshot::verifyExtras($dir,$meta);
+            $id=$meta['files']['parent']??'';
+            $expected=$meta['files']['parent_sha256']??'';
+        }
+    }
+
     private function capture(array $job, callable $progress, callable $fileProgress): string {
         if (!$job['groups']) {
             if (isset($job['automatic']) && $job['consistency'] === 'frozen') {
@@ -450,7 +478,9 @@ final class Engine {
         $files = $this->files();
         $stage = "$this->vault/.{$job['id']}";
         $this->requireTrue((is_dir($stage) || mkdir($stage,0700)) && realpath($stage) === $stage && !(fileperms($stage) & 0077));
+        if ($job['parent']!=='') $this->verifyAncestors($job['parent'],$job['parent_digest']);
         $job['file_manifest'] = $files->capture($job['id'], $job['groups'], $job['parent'], $fileProgress);
+        if ($job['parent']!=='') $this->requireTrue(hash_equals($job['parent_digest'],$job['file_manifest']['parent_sha256']));
         if ($job['engines'] && !array_diff($job['engines'], ['InnoDB'])) {
             $this->db->query('SET SESSION lock_wait_timeout=15');
             return $this->snapshot->stage($job, $progress, null, static fn(callable $pin) =>
@@ -655,7 +685,8 @@ final class Engine {
     public function chain(string $id): array {
         $this->validateId($id);
         return $this->locked(function () use ($id) {
-            $chain = $affected = [];
+            $chain = $affected = $groups = [];
+            $index=$this->load('.automatic.json')??[];
             $expected = null;
             $failed_id = $id;
             $status = 'damaged';
@@ -682,6 +713,8 @@ final class Engine {
                     }
                     $status = 'damaged';
                     $meta = $this->metadata($failed_id);
+                    $this->requireTrue($meta['prefix']===$this->prefix && (!isset($index[$failed_id])
+                        || hash_equals($index[$failed_id]['sha256'],$meta['sha256'])));
                     $this->requireTrue($expected === null || hash_equals($expected, $meta['sha256']));
                     $this->requireTrue(hash_file('sha256', "$dir/data.sql") === $meta['sql_sha256']);
                     Snapshot::verifyExtras($dir, $meta);
@@ -696,6 +729,7 @@ final class Engine {
                 if ($files) {
                     $service = $this->files();
                     $service->verify($id, $files, false);
+                    $groups=$service->groupReport($id,$files);
                 }
                 $status = 'ok';
                 $failed_id = '';
@@ -720,7 +754,7 @@ final class Engine {
                     }
                 }
             }
-            return compact('status','failed_id','chain','affected');
+            return compact('status','failed_id','chain','affected','groups');
         });
     }
 

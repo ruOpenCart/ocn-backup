@@ -263,7 +263,8 @@
       el('enabled').checked = schedule.enabled;
       el('schedule-profile').value = schedule.profile;
       el('probe-days').value = schedule.probe_days || 0;
-      const policyLocked = el('probe-days').disabled && !!schedule.probe_days;
+      el('chain-span').value=schedule.chain_span||1;
+      const policyLocked = el('probe-days').disabled && (!!schedule.probe_days||schedule.chain_span>1);
       el('schedule-profile').disabled = el('enabled').disabled = policyLocked;
       el('probe-locked').hidden = !policyLocked;
       for (const key of ['time', 'daily', 'weekly']) el(key).value = schedule[key];
@@ -287,6 +288,7 @@
       enabled: Number(el('enabled').checked), time: el('time').value, profile: el('schedule-profile').value,
       daily: el('daily').value, weekly: el('weekly').value, tested: Number(el('tested').checked)
     } : {};
+    if (saving && !el('chain-span').disabled) payload.chain_span=el('chain-span').value;
     if (saving && !el('probe-days').disabled) payload.probe_days = el('probe-days').value;
     const result = el('schedule-result');
     result.textContent = '';
@@ -846,7 +848,8 @@
         const check=node('button',ru?'Проверить цепочку':'Check chain');
         check.type='button';
         check.className='btn btn-sm btn-outline-primary';
-        const outcome=node('small');
+        const outcome=node('div');
+        outcome.className='bk-chain-report';
         outcome.setAttribute('role','status');
         summary.append(outcome);
         check.onclick=async()=>{
@@ -857,8 +860,34 @@
             const data=await request('chain',{id:copy.id});
             const labels=ru?{ok:'Цепочка проверена',damaged:'Повреждение',missing:'Нет основы',unavailable:'Хранилище недоступно'}:
               {ok:'Chain verified',damaged:'Corrupt',missing:'Missing base',unavailable:'Storage unavailable'};
-            outcome.textContent=[labels[data.status]||t.fail, ...data.chain.map(id=>id.slice(0,8)),
-              data.status==='ok'?'':(ru?'Сохраните все точки и верните исходную копию. Затронуты ':'Keep all points and recover the original. Affected ')+data.affected.join(', ')].filter(Boolean).join(' · ');
+            outcome.dataset.state=data.status;
+            outcome.replaceChildren(node('strong',labels[data.status]||t.fail),
+              node('div',data.chain.map(id=>id.slice(0,8)).reverse().join(' → ')));
+            if(data.status!=='ok'){
+              outcome.append(node('div',(ru?'Проблемная точка · ':'Failed snapshot · ')+data.failed_id),
+                node('div',(ru?'Сохраните все точки и верните исходную копию. Затронуты ':'Keep all points and recover the original. Affected ')+data.affected.join(', ')));
+              return;
+            }
+            const groups=Object.entries(data.groups);
+            const sum=key=>groups.reduce((n,[,g])=>n+g[key],0);
+            const stats=node('div');
+            stats.className='bk-chain-stats';
+            for(const [label,value] of [[ru?'Все файлы':'File total',sum('bytes')],[ru?'Записано':'Stored here',sum('stored')],[ru?'Из предыдущих копий':'From ancestors',sum('bytes')-sum('stored')]]){
+              const item=node('div');item.append(node('small',label),node('b',size(value)));stats.append(item);
+            }
+            const table=node('div');
+            table.className='bk-chain-table';
+            const head=ru?['Группа','Всего','Из основы','Удалено','Записано']:['Group','Files','Inherited','Removed','Stored'];
+            const header=node('div');
+            header.append(...head.map(h=>node('b',h)));table.append(header);
+            for(const [key,g] of groups){
+              const line=node('div');
+              [t[key],g.count,g.inherited,g.removed,size(g.stored)].forEach((v,i)=>{
+                const cell=node('span',v);cell.dataset.label=head[i];line.append(cell);
+              });
+              table.append(line);
+            }
+            outcome.append(stats,table,node('small',ru?'Объём файлов без SQL и индекса. Основа сохраняется, пока от неё зависят другие копии.':'File bytes exclude SQL and index. Bases are retained while other snapshots depend on them.'));
           } catch(e) { outcome.textContent=e.message; }
           finally { check.disabled=false; }
         };

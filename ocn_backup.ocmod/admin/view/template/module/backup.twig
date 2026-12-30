@@ -224,6 +224,15 @@
                 <label>{{ t.daily }} <input type="number" min="1" max="31" required class="form-control" id="bk-daily"></label>
                 <label>{{ t.weekly }} <input type="number" min="0" max="12" required class="form-control" id="bk-weekly"></label>
               </div>
+              <div id="bk-chain-policy">
+                <label>{{ t.chain_policy }}
+                  <select id="bk-chain-span" class="form-select" {% if not can_restore %}disabled{% endif %}>
+                    <option value="1">{{ t.originals }}</option>
+                    {% for n in [3,7,14] %}<option value="{{ n }}">{{ t.chain_max }} {{ n }}</option>{% endfor %}
+                  </select>
+                </label>
+                <div>{{ t.chain_hint }}</div>
+              </div>
               <div class="bk-probe">
                 <label><i class="fa-solid fa-shield-halved"></i> {{ t.probe_title }}
                   <select id="bk-probe-days" class="form-select" {% if not can_restore %}disabled{% endif %}>

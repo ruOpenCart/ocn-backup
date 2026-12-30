@@ -13,7 +13,7 @@ require_once __DIR__ . '/schedule_rules.php';
 final class Schedule {
     use ScheduleRules;
     private const RULE_FIELDS = ['profile','period','day','time','enabled'];
-    private const MAIN_FIELDS = ['profile','time','daily','weekly','probe_days'];
+    private const MAIN_FIELDS = ['profile','time','daily','weekly','probe_days','chain_span'];
 
     private string $path;
 
@@ -30,7 +30,7 @@ final class Schedule {
             'enabled' => false, 'time' => '03:00', 'profile' => 'database', 'daily' => 7, 'weekly' => 4,
             'next' => null, 'last' => null, 'kept' => 0, 'removed' => 0, 'alerts' => []
         ];
-        return $data + ['probe_days'=>0, 'probe'=>null, 'rules'=>[], 'heartbeat'=>null,
+        return $data + ['chain_span'=>1,'probe_days'=>0, 'probe'=>null, 'rules'=>[], 'heartbeat'=>null,
             'report'=>false, 'report_at'=>null, 'report_count'=>0, 'stats'=>[]];
     }
 
@@ -79,12 +79,14 @@ final class Schedule {
         $now ??= time();
         return $this->locked(function (array &$data) use ($input, $now, $canRestore) {
             // Keep the existing rehearsal policy under the same lock as the edit.
-            if (!$canRestore && (array_key_exists('probe_days', $input) || (($data['probe_days'] || $data['rules'] || $data['report'])
+            if (!$canRestore && (array_key_exists('probe_days', $input) || array_key_exists('chain_span',$input) || (($data['chain_span']>1 || $data['probe_days'] || $data['rules'] || $data['report'])
                 && (($input['profile'] ?? '') !== $data['profile'] || ($input['enabled'] ?? '') !== ($data['enabled'] ? '1' : '0'))))) {
                 throw new RuntimeException('permission');
             }
             $daily = filter_var($input['daily'] ?? '', FILTER_VALIDATE_INT);
             $weekly = filter_var($input['weekly'] ?? '', FILTER_VALIDATE_INT);
+            $span=filter_var($input['chain_span']??$data['chain_span'],FILTER_VALIDATE_INT);
+            if (!in_array($span,[1,3,7,14],true)) throw new RuntimeException('schedule');
             $interval = filter_var($input['probe_days'] ?? $data['probe_days'], FILTER_VALIDATE_INT);
             $time = $input['time'] ?? '';
             $profile = $input['profile'] ?? '';
@@ -116,6 +118,7 @@ final class Schedule {
                 $data['removed'] = 0;
                 $data['probe'] = null;
             }
+            $data['chain_span']=$span;
             $data['probe_days'] = $interval;
             $data['kept'] = count($this->engine->automatic($profile));
             $data = compact('enabled', 'time', 'profile', 'daily', 'weekly') + $data;
@@ -232,7 +235,7 @@ final class Schedule {
                 $job = $this->engine->scheduled($profile, function (string $id) use (&$data, &$slot, $stamp) {
                     $slot['running'] = $stamp;
                     $this->save($data);
-                }, $stamp);
+                }, $stamp, $profile==='full'?$data['chain_span']:1);
                 if ($job['state'] !== 'done') throw new RuntimeException('failed');
             } catch (Throwable $e) {
                 if ($e->getMessage() === 'busy') {

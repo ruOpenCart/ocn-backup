@@ -47,10 +47,30 @@ trait Retention {
         });
     }
 
-    public function scheduled(string $profile, callable $started, ?int $timestamp = null): array {
+    // Only chain scheduled full-store points of this installation. Remote
+    // destinations require standalone archives, as do safety and update jobs.
+    private function automaticParent(int $span): string {
+        require_once __DIR__.'/destinations.php';
+        if ($span<2 || Destinations::selected($this->vault)) return '';
+        $points=array_reverse($this->automatic('full'),true);
+        if (!$points) return '';
+        arsort($points,SORT_NUMERIC);
+        $candidate=$id=array_key_first($points);
+        for ($depth=1;$depth<$span;$depth++) {
+            if (!isset($points[$id])) return '';
+            $meta=$this->metadata($id);
+            if (!$this->compatible($meta) || $meta['consistency']!=='frozen' || empty($meta['files']['groups'])) return '';
+            $id=$meta['files']['parent']??'';
+            if ($id==='') return $candidate;
+        }
+        return '';
+    }
+
+    public function scheduled(string $profile, callable $started, ?int $timestamp = null, int $span = 1): array {
         $timestamp ??= time();
         $this->requireTrue(in_array($profile, ['database', 'full'], true) && $timestamp >= 0);
-        $job = $this->begin($profile, [], [], $timestamp);
+        $this->requireTrue(in_array($span,[1,3,7,14],true));
+        $job = $this->begin($profile, [], ['chain_span'=>$span], $timestamp);
         try {
             $started($job['id']);
         } catch (Throwable $error) {
@@ -280,7 +300,15 @@ trait Retention {
                 $this->requireTrue((bool)$available, 'last');
                 $keep[array_key_first($available)] = true;
             }
-            $removed = array_keys(array_diff_key($points, $keep, $calendar, array_flip($parents)));
+            // Count every live child, including manual points and other profiles.
+            // Release a parent only after all its expired children have been selected.
+            $eligible=array_diff_key($points,$keep,$calendar);
+            $children=array_count_values($parents);
+            $removed=array_keys(array_diff_key($eligible,$children));
+            for ($i=0;$i<count($removed);++$i) {
+                $parent=$parents[$removed[$i]]??null;
+                if ($parent && --$children[$parent]===0 && isset($eligible[$parent])) $removed[]=$parent;
+            }
             $result = [];
             if ($limit) {
                 $this->requireTrue(!array_diff_key($points, $sizes));
