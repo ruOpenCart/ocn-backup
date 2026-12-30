@@ -458,6 +458,10 @@
 .bk-signal.bad { background:var(--bs-warning-bg-subtle,#fff0da); color:var(--bs-warning-text-emphasis,#915200); }
 .bk-shortcuts, .bk-trash-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 .bk-shortcuts button { padding:8px 12px; font-weight:550; }
+[data-bs-theme="dark"] #bk-summary .bk-shortcuts .btn-outline-secondary:not(:hover):not(:active) {
+  color:var(--bs-body-color,#dee2e6);
+  border-color:var(--bs-secondary-color,#adb5bd);
+}
 .bk-trash-row { padding-block:10px; border-top:1px solid var(--line); }
 .bk-trash-row span { margin-right:auto; }
 .bk-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }

@@ -1,10 +1,10 @@
-param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Engine='mariadb:11.4')
+param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Engine='mariadb:11.4',[string]$Php='8.1.34')
 $ErrorActionPreference='Stop'
 $p=$env:OCN_PROJECT
 if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') { throw 'Use docker/ports.php backup temp vanilla' }
 Set-Location $PSScriptRoot
 $env:ACCEPT_DB=$Engine
-$env:ACCEPT_PHP='8.1.34'
+$env:ACCEPT_PHP=$Php
 $env:ACCEPT_CASE=$env:ACCEPT_CORE='stock'
 $env:ACCEPT_RUN='bg160'
 $env:TEST_PASSWORD=[guid]::NewGuid().ToString('N').Substring(0,16)

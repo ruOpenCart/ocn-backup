@@ -36,7 +36,7 @@ async function run(browser) {
     console.log('PASS package uninstall');
     return;
   }
-  const report = ['beta160-after','ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  const report = ['beta160-rollback','beta160-after','ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
   if (!report) {
   if (!(process.argv[2]==='beta160-before' && ['re5','re6'].includes(process.env.ACCEPT_CASE))) {
   phase = 'upload';

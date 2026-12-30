@@ -18,7 +18,7 @@ if ($Safety160) {
     $p=$env:OCN_PROJECT
     if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') {throw 'Use docker/ports.php backup temp vanilla'}
     $env:ACCEPT_RUN="safety160-$Variant-$Engine"
-    $env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.6.0-beta.1/ocn_backup.ocmod.zip).Path
+    $env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.6.0-rc.1/ocn_backup.ocmod.zip).Path
     $Beta150=$true
 }
 $dc = @('compose','-p',$p,'-f','shop.yaml','-f','accept.yaml')

@@ -6,7 +6,17 @@ $root='/var/www/html';
 $module="$root/extension/ocn_backup";
 function ensureBeta(bool $ok,string $label):void {if (!$ok)throw new LogicException($label);}
 $version=fn($dir)=>json_decode(file_get_contents("$dir/install.json"),true)['version'];
-ensureBeta($version($module)==='1.5.0','source version');
+$db=new mysqli('db','root',getenv('TEST_PASSWORD'),'opencart');
+$archive="$root/system/storage/marketplace/ocn_backup.ocmod.zip";
+if (($argv[1]??'')==='rollback') {
+    ensureBeta($version($module)===getenv('UPGRADE_TO') && $version("$root/.previous")==='1.5.0','rollback source');
+    ensureBeta(rename($module,"$root/.tested") && rename("$root/.previous",$module),'rollback');
+    ensureBeta(copy('/tmp/original.zip',$archive),'original archive');
+    $db->query("UPDATE oc_extension_install SET version='1.5.0' WHERE code='ocn_backup'");
+    ensureBeta($db->affected_rows===1,'rollback registry');
+    exit;
+}
+ensureBeta($version($module)==='1.5.0' && copy($archive,'/tmp/original.zip'),'source version');
 $theme="$root/extension/ocn_theme_ai_simple";
 if (is_file("$theme/install.json")) echo "AI Simple ",$version($theme),"\n";
 $z=new ZipArchive();
@@ -15,8 +25,7 @@ ensureBeta($z->open('/opt/beta.zip')===true && $z->extractTo($stage),'stage');
 $z->close();
 ensureBeta($version($stage)===getenv('UPGRADE_TO'),'candidate');
 ensureBeta(rename($module,"$root/.previous") && rename($stage,$module),'switch');
-$db=new mysqli('db','root',getenv('TEST_PASSWORD'),'opencart');
-$db->query("UPDATE oc_extension_install SET version='1.6.0-beta.1' WHERE code='ocn_backup'");
+$db->query("UPDATE oc_extension_install SET version='1.6.0-rc.1' WHERE code='ocn_backup'");
 ensureBeta($db->affected_rows===1,'version registry');
 ensureBeta(copy('/opt/beta.zip',"$root/system/storage/marketplace/ocn_backup.ocmod.zip"),'installer');
 echo "PASS in-place package replacement\n";

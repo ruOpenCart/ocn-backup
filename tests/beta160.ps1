@@ -1,10 +1,10 @@
-param([ValidateSet('stock','ai','re1','re2','re5','re6')][string]$Variant='stock')
+param([ValidateSet('stock','ai','re1','re2','re5','re6')][string]$Variant='stock',[string]$Php='8.5.14',[ValidateSet('mariadb:11.4','mysql:8.4')][string]$Database='mysql:8.4')
 $ErrorActionPreference='Stop'
 $p=$env:OCN_PROJECT
 if($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$'){throw 'Use docker/ports.php'}
 Set-Location $PSScriptRoot
-$env:ACCEPT_DB='mariadb:11.4'
-$env:ACCEPT_PHP='8.4.29'
+$env:ACCEPT_DB=$Database
+$env:ACCEPT_PHP=$Php
 $env:ACCEPT_CASE=$Variant
 $env:ACCEPT_CORE=if($Variant -eq 'ai'){'stock'}else{$Variant}
 $env:ACCEPT_RUN=$p
@@ -27,9 +27,12 @@ if($Variant -in 're5','re6'){$env:ACCEPT_CORE="beta160-$Variant"}
 try {
     Invoke-BetaCompose up -d --pull never --wait --wait-timeout 130 shop
     Invoke-BetaCompose run --rm --no-deps browser node shop.cjs beta160-before
+    Invoke-BetaCompose exec -T --user www-data shop php /opt/updater.php
     Invoke-BetaCompose exec -T --user www-data shop php /opt/beta.php
     Invoke-BetaCompose run --rm --no-deps browser node shop.cjs beta160-after
     Invoke-BetaCompose exec -T --user www-data shop php /opt/upgrade.php
+    Invoke-BetaCompose exec -T --user www-data shop php /opt/beta.php rollback
+    Invoke-BetaCompose run --rm --no-deps browser node shop.cjs beta160-rollback
 } finally {
     if(Get-BetaResources){
         docker @dc down -v
