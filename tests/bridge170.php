@@ -21,6 +21,9 @@ putenv('OCN_BACKUP_INSTALL_OFFLINE=1');
 $db=new \Opencart\System\Library\DB('mysqli','db','root',getenv('TEST_PASSWORD'),DB_DATABASE,'3306');
 $service=new Components($db);
 $mode=$argv[1]??'';
+$schedule=hash_file('sha256',getenv('OCN_BACKUP_DIR').'/.schedule.json');
+if ($mode==='') file_put_contents('/tmp/schedule170',$schedule);
+else verify170(hash_equals(file_get_contents('/tmp/schedule170'),$schedule),'schedule');
 $code='ocn_backup';
 $old=getenv('UPGRADE_TO');
 $zip=Tree::archive($code);
@@ -41,9 +44,15 @@ if(!class_exists('OcnBackup\Writers',false)) require_once DIR_EXTENSION.'ocn_bac
 require_once DIR_EXTENSION.'ocn_backup/system/library/runtime.php';
 $engine=Runtime::open(getcwd(),DB_HOSTNAME,(int)DB_PORT,DB_USERNAME,DB_PASSWORD,DB_DATABASE,DB_PREFIX);
 $copy=$engine->status()['copies'][0];
-$target='/tmp/synthetic.zip';
+$target='/opt/stable.zip';
+verify170($old==='1.7.0-rc.1' && $sum==='ee2080e73fc7d93acebbe34d0d8af4710f7d29d72c6d1ffe311412f008963910','RC');
+verify170(hash_file('sha256',$target)==='eb87ec3f3c5364c6e0562750d348fd38c5d325070e0436bd049349b6ac89e7f2','stable ZIP');
 if ($mode==='repeat') {
     verify170(json_decode(file_get_contents(DIR_EXTENSION.'ocn_backup/install.json'),true)['version']==='1.7.0','new reader');
+    require_once DIR_EXTENSION.'ocn_backup/system/library/schedule.php';
+    $settings=(new \OcnBackup\Schedule($engine))->status();
+    verify170($settings['enabled'] && $settings['daily']===9 && $settings['weekly']===3 && $settings['time']==='04:25','settings');
+    echo "PASS schedule hash and settings after restart\n";
     $engine->assertTestedPoint($copy['id'],$copy['sha256']);
     $db->query("CREATE DATABASE probe_rc CHARACTER SET utf8mb4");
     $secret=bin2hex(random_bytes(24));
@@ -74,7 +83,7 @@ if ($mode==='repeat') {
     foreach (\OcnBackup\Files::entries(dirname($manifest),$meta['files']) as $path=>$entry) {
         verify170(hash_file('sha256',"$dir/$path")===$entry['sha256'],'file');
     }
-    echo "PASS fresh reader repeat ",count($meta['tables'])," tables, $count row hashes, ",$result['files']," files, synthetic ",hash_file('sha256',$target),"\n";
+    echo "PASS fresh reader repeat ",count($meta['tables'])," tables, $count row hashes, ",$result['files']," files, stable ",hash_file('sha256',$target),"\n";
     exit;
 }
 if ($mode==='') {
@@ -90,18 +99,6 @@ if ($mode==='') {
     $db->query("DELETE FROM oc_extension_path WHERE extension_install_id=$id");
     foreach(array_keys($paths) as $p)$db->query("INSERT INTO oc_extension_path SET extension_install_id=$id,path='".$db->escape($p)."'");
     file_put_contents('/tmp/before170',$registry());
-    $meta=$source->meta;
-    $meta['version']='1.7.0';
-    $meta['ocn_schema']['from']=[$old];
-    $z=new \ZipArchive();
-    verify170($z->open($target,\ZipArchive::CREATE)===true,'zip');
-    foreach($source->files as $file=>$bytes){
-        // Only the synthetic stable fixture changes its reader version. No change to the candidate.
-        if ($file==='system/library/snapshot.php') $bytes=str_replace($old,'1.7.0',$bytes);
-        $z->addFromString($file,$file==='install.json'?json_encode($meta):$bytes);
-    }
-    $z->addFromString('system/library/fixture.php','<?php // fixture');
-    $z->close();
     foreach(['interrupt'=>73,'recover'=>0,'finish'=>0,'repeat'=>0] as $case=>$expected){
         passthru('php /opt/bridge170.php '.$case,$rc);
         verify170($rc===$expected,$case);

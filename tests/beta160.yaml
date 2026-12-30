@@ -3,7 +3,7 @@ services:
     volumes:
       - ${ACCEPT_THEME:-../../theme/dist/ocn_theme_ai_simple.ocmod.zip}:/tmp/theme8.zip:ro
       - ./alpha170.php:/opt/alpha170.php:ro
-      - ./screens/1.7.0-rc.1/ocn_backup.ocmod.zip:/opt/beta.zip:ro
+      - ./screens/1.7.0/ocn_backup.ocmod.zip:/opt/beta.zip:ro
       - ./screens/rc160-updater.zip:/opt/updater.zip:ro
       - ./rc160-updater.php:/opt/updater.php:ro
       - ./beta160.php:/opt/beta.php:ro
@@ -11,4 +11,4 @@ services:
       - ./upgrade.ini:/usr/local/etc/php/conf.d/zz-ocn-upgrade.ini:ro
     environment:
       UPGRADE_FROM: ${UPGRADE_FROM:?}
-      UPGRADE_TO: "1.7.0-rc.1"
+      UPGRADE_TO: "1.7.0"

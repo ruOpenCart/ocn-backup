@@ -112,7 +112,7 @@ async function run(browser) {
     await page.locator('#bk-cmp-a').selectOption({index:3});
     await page.locator('#bk-compare').click();
     await page.waitForSelector('.bk-delta');
-    await page.locator('#bk-comparison').screenshot({path:'screens/rc170-stock-compare.png'});
+    await page.locator('#bk-comparison').screenshot({path:'screens/stable170-stock-compare.png'});
     const found=await post('entity_batch',{phase:'search',kind:'category',query:'Demo'});
     assert(found.rows.some(x=>x.id===97006)&&!found.rows.some(x=>x.id===97005));
     await page.locator('.bx-entity > summary').click();
@@ -120,7 +120,7 @@ async function run(browser) {
     await group.locator('summary').click();
     await group.getByText('Проверить прерванную операцию').click();
     await group.getByText(/Запись заблокирована/).waitFor({timeout:6000});
-    await group.screenshot({path:'screens/rc170-stock-partial.png'});
+    await group.screenshot({path:'screens/stable170-stock-partial.png'});
     await group.getByText('К выбору записей').click();
     await group.locator('select').selectOption('product');
     await group.locator('select').selectOption('category');
@@ -130,12 +130,12 @@ async function run(browser) {
     await group.locator('button.btn-primary').click();
     await group.getByText(/Создать страховочную копию|Queue safety backup/).first().waitFor();
     assert((await group.locator('.bk-results input').first().boundingBox()).width<=20);
-    await group.screenshot({path:'screens/rc170-stock-group.png'});
+    await group.screenshot({path:'screens/stable170-stock-group.png'});
     assert.deepEqual(errors,[]);
     await openTab('services');
     const notice=page.locator('#bk-destinations .alert-warning').filter({hasText:'Прервано'});
     await notice.waitFor({timeout:6000});
-    await notice.screenshot({path:'screens/rc170-stock-interrupted.png'});
+    await notice.screenshot({path:'screens/stable170-stock-interrupted.png'});
     console.log('PASS group permissions, duplicate plan and visual comparison');
     return;
   }
