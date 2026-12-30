@@ -3,6 +3,9 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
   if (!root) return;
   const text = (r,e) => ru ? r : e;
   const labels = {
+    verified:text('Проверено','Verified'), audit:text('Проверка хранилищ','Storage audit'),
+    push:text('Отправка по SFTP','SFTP upload'), pull:text('Получение по SFTP','SFTP download'),
+    queued:text('В очереди','Queued'), running:text('Выполняется','Running'), interrupted:text('Прервано','Interrupted'),
     ready:text('Готово','Ready'), changed:text('Адрес изменён. Подтвердите заново','Target changed. Confirm again'),
     offline:text('Нет данных','No data'), pending:text('Нет пробы','Not tested'), none:'—',
     failed:text('Ошибка','Failed'), passed:text('Восстановлено','Restored'),
@@ -98,8 +101,16 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
         confirm('policy',{hold:days.value,pause:pause.value,hours:hours.value,providers:selected.join(',')});
       }).disabled=!!policy.pending;
       button(tools,text('Проверить сейчас','Audit now'),()=>confirm('audit',{providers:policy.providers.join(',')})).disabled=!policy.hours||!!policy.pending;
-      if(policy.pending)add(tools,'span',text('В очереди','Queued')+' · '+policy.pending);
-      if(policy.result)add(tools,'span',stamp(policy.result.at)+' · '+policy.result.kind+' · '+(labels[policy.result.state]||policy.result.state)+' '+(labels[policy.result.reason]||''));
+      const attempts=n=>text('Попыток','Attempts')+' · '+n;
+      if(policy.pending){
+        const box=add(panel,'div',undefined,'alert '+(policy.phase==='interrupted'?'alert-warning':'alert-info'));
+        add(box,'strong',labels[policy.pending]+' · '+labels[policy.phase]);
+        add(box,'div',stamp(policy.started||policy.queued)+' · '+attempts(policy.attempts));
+        if(policy.phase==='interrupted')add(box,'div',text('Обработчик остановился без подтверждения. Сверьте назначение и файл. Следующий запуск service повторно проверит задание.','Worker stopped without confirmation. Check the destination and file. The next service run will recheck the task.'));
+      }else if(policy.result){
+        const r=policy.result;
+        add(panel,'div',[labels[r.kind],labels[r.state],labels[r.reason],stamp(r.at),attempts(r.attempts||1)].filter(Boolean).join(' · '),'alert '+(r.state==='failed'?'alert-warning':'alert-success'));
+      }
       add(panel,'code','php system/backup.php service DATABASE PREFIX --tested','d-block mb-3 text-break');
     }
     const grid = add(panel,'div',undefined,'row g-2 mb-3');

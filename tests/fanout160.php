@@ -80,6 +80,19 @@ $queue=fn($op)=>Destinations::api($engine,['op'=>$op,'id'=>$id,'digest'=>$digest
 $queue('policy');
 $service=fn()=>Destinations::service($engine,$factory)['state'];
 expect160($service()==='idle','idle');
+$queue('audit');
+$inspect=fn()=>Destinations::api($engine,['op'=>'status'])['server'];
+expect160($inspect()['phase']==='queued','queued');
+$file=getenv('OCN_BACKUP_DIR').'/.destinations.json';
+$task=json_decode(file_get_contents($file),true);
+$task['task']+=['started'=>time()-10,'attempts'=>1];
+file_put_contents($file,json_encode($task));
+$lock=fopen(getenv('OCN_BACKUP_DIR').'/.service.lock','c');
+expect160(flock($lock,LOCK_EX) && $inspect()['phase']==='running','active');
+fclose($lock);
+expect160($inspect()['phase']==='interrupted','lost worker');
+expect160($service()==='verified' && $inspect()['result']['attempts']===2 && $inspect()['phase']==='idle','retry');
+echo "PASS queued, active, interrupted, retry verified\n";
 foreach(['audit','push','pull'] as $job){
     if ($job==='pull') rename($sealed,$sealed.'.receiver');
     $queue($job);
