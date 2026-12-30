@@ -8,9 +8,9 @@ $after=['entries'=>['web/a'=>['sha256'=>'a'],'web/c'=>['sha256'=>'c'],'web/d'=>[
 check170(Files::delta('',$before,'',$after)===['added'=>2,'removed'=>1,'changed'=>1,'same'=>1]);
 check170(Files::delta('',$after,'',$before)===['added'=>1,'removed'=>2,'changed'=>1,'same'=>1]);
 check170(Files::delta('',$after,'',$after)['same']===4);
-check170(Snapshot::compatible('1.6.0','1.7.0-beta.1')&&!Snapshot::compatible('1.7.0-beta.1','1.6.0'));
-foreach (['1.5.0','1.6.0','1.7.0-alpha.1','1.7.0-beta.1'] as $v) check170(Snapshot::compatible($v,'1.7.0-beta.1'));
-foreach (['1.7.0-rc.1','1.7.0','2.0.0',''] as $v) check170(!Snapshot::compatible($v,'1.7.0-beta.1'));
+check170(Snapshot::compatible('1.6.0','1.7.0-rc.1')&&!Snapshot::compatible('1.7.0-rc.1','1.6.0'));
+foreach (['1.5.0','1.6.0','1.7.0-alpha.1','1.7.0-beta.1','1.7.0-rc.1'] as $v) check170(Snapshot::compatible($v,'1.7.0-rc.1'));
+foreach (['1.7.0-rc.2','1.7.0','2.0.0',''] as $v) check170(!Snapshot::compatible($v,'1.7.0-rc.1'));
 $limit=new ReflectionMethod(Engine::class,'limitOption');
 foreach([0,365] as $days){
     putenv("OCN_MIN_HOLD_DAYS=$days");
