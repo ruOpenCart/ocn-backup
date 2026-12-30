@@ -11,10 +11,11 @@ if (count($manifests) !== 1) {
 $read = static fn(string $path): array => json_decode(file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
 $meta = $read($manifests[0]);
 $from = getenv('UPGRADE_FROM');
-if (!in_array($from,['1.0.0-beta.5','1.0.0-rc.1','1.0.0-rc.2'],true)
+$to=getenv('UPGRADE_TO') ?: '1.0.0';
+if (!in_array($from,['1.5.0','1.0.0-beta.5','1.0.0-rc.1','1.0.0-rc.2'],true)
     || $meta['opencart'] !== '4.1.0.4' || $meta['consistency'] !== 'frozen' || $meta['package'] !== $from
     || $read("$target/web/extension/ocn_backup/install.json")['version'] !== $from
-    || $read('/var/www/html/extension/ocn_backup/install.json')['version'] !== '1.0.0') {
+    || $read('/var/www/html/extension/ocn_backup/install.json')['version'] !== $to) {
     throw new RuntimeException('Unexpected package or snapshot version');
 }
 require '/var/www/html/extension/ocn_backup/system/library/files.php';
@@ -29,5 +30,5 @@ foreach ($meta['tables'] as $name => $table) {
         throw new RuntimeException('Unexpected count');
     }
 }
-echo 'PASS ', PHP_VERSION,' ', $db->server_info, " restored $from files, live 1.0.0, ",
+echo 'PASS ', PHP_VERSION,' ', $db->server_info, " restored $from files, live $to, ",
     count($meta['tables']), ' row counts, ', $meta['files']['count'], ' SHA-256 checks', PHP_EOL;

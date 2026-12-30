@@ -1,14 +1,15 @@
 param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',
-      [ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4')
+      [ValidateSet('mariadb:11.4','mysql:8.4')][string]$Image='mariadb:11.4',[switch]$BetaQuick)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $project=$env:OCN_PROJECT
 if ($project -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') {throw 'Use docker/ports.php backup temp vanilla'}
 $env:TRANSFER_PASS=[guid]::NewGuid().ToString('N').Substring(0,16)
 $env:TRANSFER_DB_IMAGE=$Image
+$env:TRANSFER_FOCUS=if($BetaQuick){'beta160'}else{''}
 $env:TRANSFER_VARIANT=$Variant
 $env:TRANSFER_CORE=if($Variant -eq 'ai'){'stock'}else{$Variant}
-$env:TRANSFER_ZIP='1.6.0-alpha.1/ocn_backup.ocmod.zip'
+$env:TRANSFER_ZIP='1.6.0-beta.1/ocn_backup.ocmod.zip'
 $dc=@('compose','-p',$project,'-f','transfer.yaml','-f','transfer_preview.yaml','-f','storefront160.yaml')
 try {
     $reports=@{}
@@ -20,7 +21,7 @@ try {
         }
     }
     if ($LASTEXITCODE) { throw "Drill failed ($LASTEXITCODE)" }
-    foreach ($site in 'passed','failed') {
+    foreach ($site in $(if($BetaQuick){'passed'}else{'passed','failed'})) {
         if (!$reports[$site]) {throw 'No isolated probe report'}
         $reports[$site] | ConvertTo-Json | Set-Content "screens/storefront160-$site.json" -Encoding utf8
     }

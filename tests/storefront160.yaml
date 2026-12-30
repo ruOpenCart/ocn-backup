@@ -2,5 +2,8 @@ services:
   test:
     volumes:
       - ./storefront160.php:/transfer.php:ro
+      - ./fanout160.php:/fanout160.php:ro
+      - ./vault_mock.php:/vault_mock.php:ro
+      - ../../theme/dist/ocn_theme_ai_simple.ocmod.zip:/theme.zip:ro
     environment:
       OCN_DRILL_TEST: disposable

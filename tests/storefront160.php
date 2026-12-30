@@ -41,6 +41,8 @@ $select($good);
 $schedule=new Schedule($engine);
 $now=time();
 $options=['enabled'=>'1','tested'=>'1','time'=>'03:00','daily'=>'1','weekly'=>'0','probe_days'=>'1','profile'=>'full'];
+$quick=getenv('TRANSFER_FOCUS')==='beta160';
+if ($quick) $options['chain_span']='3';
 $schedule->configure($options,$now);
 $step=function ($site,$reason=null) use (&$now,$db,$root,$schedule) {
     $state=$schedule->tick($now+=86400);
@@ -61,6 +63,14 @@ $step=function ($site,$reason=null) use (&$now,$db,$root,$schedule) {
 };
 $first=$step('passed');
 expect160($schedule->tick($now+1)['probe']===$first,'duplicate');
+if ($quick) {
+    $second=$step('passed');
+    $chain=$engine->chain($second['id']);
+    expect160($chain['status']==='ok' && count($chain['chain'])===2,'incremental rehearsal');
+    echo "PASS scheduled chain and isolated storefront\n";
+    require '/fanout160.php';
+    exit;
+}
 $entry=file_get_contents('index.php');
 file_put_contents('index.php','<?php exit(1);');
 $step('failed','code');

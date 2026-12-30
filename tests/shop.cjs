@@ -36,8 +36,9 @@ async function run(browser) {
     console.log('PASS package uninstall');
     return;
   }
-  const report = ['ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  const report = ['beta160-after','ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
   if (!report) {
+  if (!(process.argv[2]==='beta160-before' && ['re5','re6'].includes(process.env.ACCEPT_CASE))) {
   phase = 'upload';
   const upload = await request.post(url('marketplace/installer.upload'), {multipart:{
     file:{name:'ocn_backup.ocmod.zip', mimeType:'application/zip', buffer:fs.readFileSync('/package.zip')}
@@ -54,6 +55,7 @@ async function run(browser) {
     next = step.next?.replaceAll('&amp;', '&');
   }
   assert.ok(!next);
+  }
   phase = 'module';
   const response = await request.get(url('extension/module.install') + '&extension=ocn_backup&code=backup');
   assert.ok((await response.json()).success);
@@ -103,6 +105,14 @@ async function run(browser) {
     const trial=await post('restore',{id:job.id,digest:job.sha256});
     assert.equal(trial.restored,job.id);
     console.log('PASS prepared trial store');
+    return;
+  }
+  if(process.argv[2]?.startsWith('beta160-')){
+    phase='beta upgrade';
+    await require('./beta160.cjs')(page,post,openTab,process.argv[2]).catch(e=>{
+      console.log(e.stack?.match(/beta160[.]cjs:[0-9]+/)?.[0],e.name);throw e;
+    });
+    assert.deepEqual(errors,[]);
     return;
   }
   if(process.argv[2]==='ready160'){

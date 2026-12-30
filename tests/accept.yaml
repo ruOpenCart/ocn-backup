@@ -17,7 +17,7 @@ services:
       - ./screens/${ACCEPT_CORE}.tar:/core.tar:ro
       - ./betastore.php:/tests/betastore.php:ro
       - ./theme8.sh:/tests/theme8.sh:ro
-      - ./screens/theme8.zip:/tmp/theme8.zip:ro
+      - ../../theme/dist/ocn_theme_ai_simple.ocmod.zip:/tmp/theme8.zip:ro
     environment:
       ACCEPT_CASE: ${ACCEPT_CASE}
       OCN_ENTITY_OFFLINE_TARGET: opencart

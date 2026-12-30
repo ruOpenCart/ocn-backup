@@ -1,5 +1,11 @@
 const assert=require('node:assert/strict');
 module.exports=async(page,post,openTab)=>{
+  for(const [kind,record,key] of [['customer',91001],['manufacturer',91004],['information',91005],['setting',1,'config_pagination'],['setting',1,'config_mail_smtp_password']]){
+    const result=await post('entity_plan',{kind,record,...(key?{fields:key,setting_key:key}:{})});
+    assert.equal(result.state,key==='config_mail_smtp_password'?'blocked':'ready');
+    assert.doesNotMatch(JSON.stringify(result),/CANARY|example.invalid|Sample street|192\.0\.2\.1/);
+  }
+  console.log('PASS customer, manufacturer, page and setting previews, secret setting blocked');
   const product={kind:'product',record:28};
   const diff=async()=> (await post('entity_plan',{...product,fields:'compare'})).fields;
   const before=await diff();

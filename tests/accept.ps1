@@ -18,7 +18,7 @@ if ($Safety160) {
     $p=$env:OCN_PROJECT
     if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') {throw 'Use docker/ports.php backup temp vanilla'}
     $env:ACCEPT_RUN="safety160-$Variant-$Engine"
-    $env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.6.0-alpha.1/ocn_backup.ocmod.zip).Path
+    $env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.6.0-beta.1/ocn_backup.ocmod.zip).Path
     $Beta150=$true
 }
 $dc = @('compose','-p',$p,'-f','shop.yaml','-f','accept.yaml')
@@ -76,6 +76,8 @@ try {
             Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs extra
             Invoke-AcceptCompose exec -T shop php /tests/extra160.php verify
         } elseif ($Fields160) {
+            Invoke-AcceptCompose cp extra160.php shop:/tests/extra160.php
+            Invoke-AcceptCompose exec -T shop php /tests/extra160.php setup
             Invoke-AcceptCompose cp fields160.php shop:/tests/fields160.php
             Invoke-AcceptCompose exec -T shop php /tests/fields160.php setup
             Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs fields
