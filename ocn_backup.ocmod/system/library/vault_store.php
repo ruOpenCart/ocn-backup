@@ -15,6 +15,18 @@ final class VaultStore {
     private string $dir;
     private bool $s3;
     private int $rate;
+    private ?int $used = null;
+    private int $quota = 0;
+
+    // Current objects under the OCN prefix, not historical versions or a provider billing quota.
+    public function budget(int $additional = 0): array {
+        if (!$this->s3) return [];
+        if ($this->quota && $additional > 0) {
+            self::check($this->used !== null, 'verify');
+            self::check($additional <= $this->quota - $this->used, 'quota');
+        }
+        return ['used'=>$this->used, 'quota'=>$this->quota];
+    }
     private array $retention = [];
     private array $responseHeaders = [];
     private ?array $written = null;
@@ -39,6 +51,10 @@ final class VaultStore {
         $this->base = ($ssh ? 'sftp://' : 'https://') . $c['host'] . ':' . $port;
         $this->dir = '/' . $c['directory'] . '/';
         $this->s3 = in_array($provider, ['s3','minio'], true);
+        if (array_key_exists('prefix_bytes', $c)) {
+            self::check($this->s3 && is_int($c['prefix_bytes']) && $c['prefix_bytes'] > 0);
+            $this->quota = $c['prefix_bytes'];
+        }
         if (array_key_exists('object_lock', $c)) {
             $rule = $c['object_lock'];
             self::check($this->s3 && is_array($rule) && count($rule) === 3 && ($rule['acknowledged'] ?? null) === true
@@ -163,7 +179,9 @@ final class VaultStore {
             [$status, $response] = $result;
             $this->responseHeaders = $result[2] ?? [];
             self::check(is_int($status) && is_string($response) && strlen($response) <= self::PART, 'verify');
-            if ($status === 507 || ($status === 403 && str_contains($response, 'QuotaExceeded'))) throw new RuntimeException('quota');
+            if ($status === 507 || ($this->s3 && in_array($status, [400,403], true)
+                && preg_match('~<Code>(?:QuotaExceeded|XMinioAdminBucketQuotaExceeded|BucketQuotaExceeded)</Code>~', $response))
+                || ($status === 403 && str_contains($response, 'QuotaExceeded'))) throw new RuntimeException('quota');
             if (in_array($status, [401,403], true)) throw new RuntimeException('revoked');
             if ($status >= 200 && $status < 300 && $status !== 206 && ($status !== 207 || $method === 'PROPFIND')) {
                 // S3 PUT/GET must be complete. A proxy's 202 is not proof of a locked version.
@@ -189,6 +207,8 @@ final class VaultStore {
     public function inventory(): array {
         $objects = [];
         if ($this->s3) {
+            $this->used = null;
+            $sum = 0;
             $prefix = substr($this->dir, 1) . 'ocn-';
             $token = '';
             for ($page = 0; ; $page++) {
@@ -196,8 +216,15 @@ final class VaultStore {
                 $query = ($token === '' ? '' : 'continuation-token=' . rawurlencode($token) . '&')
                     . 'list-type=2&prefix=' . rawurlencode($prefix);
                 $xml = self::xml($this->request('GET', '/?' . $query), 'ListBucketResult');
-                foreach ($xml->query('/*/*[local-name()="Contents"]/*[local-name()="Key"]') as $node) {
-                    $key = $node->textContent;
+                foreach ($xml->query('/*/*[local-name()="Contents"]') as $node) {
+                    $keys = $xml->query('./*[local-name()="Key"]', $node);
+                    self::check($keys->length === 1, 'remote');
+                    $key = $keys->item(0)->textContent;
+                    $sizes = $xml->query('./*[local-name()="Size"]', $node);
+                    $size = $sizes->length === 1 ? filter_var($sizes->item(0)->textContent, FILTER_VALIDATE_INT) : false;
+                    if ($sum !== null) {
+                        $sum = $size !== false && $size >= 0 && $size <= PHP_INT_MAX - $sum ? $sum + $size : null;
+                    }
                     self::check(str_starts_with($key, $prefix), 'remote');
                     $name = substr($key, strlen($this->dir)-1);
                     if (self::valid($name)) $objects[$name] = true;
@@ -208,6 +235,7 @@ final class VaultStore {
                 self::check($truncated === 'true' && $next !== '' && $next !== $token && strlen($next) < 8192, 'remote');
                 $token = $next;
             }
+            $this->used = $sum;
         } elseif ($this->provider === 'webdav') {
             $xml = self::xml($this->request('PROPFIND', $this->dir, ['Depth: 1','Content-Type: application/xml'],
                 '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>'), 'multistatus');
@@ -240,6 +268,9 @@ final class VaultStore {
             $headers[] = 'x-amz-checksum-sha256: ' . base64_encode(hash('sha256', $body, true));
         }
         $this->request('PUT', $this->dir . $name, $headers, $body);
+        if ($this->used !== null) {
+            $this->used = strlen($body) <= PHP_INT_MAX - $this->used ? $this->used + strlen($body) : null;
+        }
         if ($this->retention) $this->written = [$name, $this->version()];
     }
 

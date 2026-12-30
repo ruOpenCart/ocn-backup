@@ -7,8 +7,8 @@ final class VaultMock {
     public int $calls = 0;
     private string $dir;
 
-    public function __construct(private string $provider) {
-        $this->dir = "/remote/$provider";
+    public function __construct(private string $provider, string $base = '/remote') {
+        $this->dir = "$base/$provider";
         if (!is_dir($this->dir)) mkdir($this->dir);
     }
 
@@ -30,7 +30,7 @@ final class VaultMock {
             $more = count($list) > 1 && !$next;
             $xml = '<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">';
             foreach (array_slice($list, $next ? 1 : 0, $more ? 1 : null) as $name) {
-                $xml .= "<Contents><Key>store/$name</Key></Contents>";
+                $xml .= "<Contents><Key>store/$name</Key><Size>" . filesize("$this->dir/$name") . "</Size></Contents>";
             }
             $xml .= $more ? '<IsTruncated>true</IsTruncated><NextContinuationToken>next+/=</NextContinuationToken>'
                 : '<IsTruncated>false</IsTruncated>';

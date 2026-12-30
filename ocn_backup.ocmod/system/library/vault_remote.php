@@ -51,6 +51,18 @@ trait VaultRemote {
         $marker = "ocn-$id.end";
         $done = isset($objects[$marker]);
         if ($done) self::check($this->receipt($id) === $meta, 'occupied');
+        $receipt = $done ? '' : $this->marker($meta);
+        $required = strlen($receipt);
+        $parts = $reused = 0;
+        foreach ($this->parts($meta) as $name=>$size) {
+            ++$parts;
+            if (isset($objects[$name])) ++$reused;
+            else {
+                self::check(!$done, 'verify');
+                $required += $size;
+            }
+        }
+        $budget = $this->store->budget($required);
         $stream = ControlFile::open($path, 'rb');
         try {
             foreach ($this->parts($meta) as $name=>$size) {
@@ -60,9 +72,10 @@ trait VaultRemote {
                 self::check(hash_equals($block, $this->store->readback($name)), 'verify');
             }
             self::check(hash_equals($meta['hash'], hash_file('sha256', $path)), 'verify');
-            if (!$done) $this->store->put($marker, $this->marker($meta));
+            if (!$done) $this->store->put($marker, $receipt);
             self::check($this->receipt($id, true) === $meta, 'verify');
             $result = ['state'=>'transferred','id'=>$id,'bytes'=>$bytes];
+            if ($budget) $result['s3'] = $this->store->budget() + compact('parts','reused','bytes');
             if ($this->store->retention()) $result['object_lock'] = $this->store->retention();
             return $result;
         } finally {

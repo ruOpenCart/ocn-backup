@@ -106,6 +106,7 @@ final class Destinations {
             $rows[$name] = [
                 'ready'=>$target !== '', 'enabled'=>isset($s['selected'][$name]),
                 'profile'=>$changed ? 'changed' : ($p['reason'] ?? ($target ? 'ready' : 'offline')),
+                's3'=>$last['s3'] ?? null,
                 'object_lock'=>$last['object_lock'] ?? null,
                 'pending'=>count(array_column($s['queue'], $name)),
                 'check'=>isset($s['checks'][$name]),
@@ -219,6 +220,7 @@ final class Destinations {
                             $upload = $vault->run('upload', $name, $id, $digest, true, $target, $s['rate']);
                         }
                         $result = ['state'=>$check ? 'connected' : 'transferred'];
+                        if (!$check && isset($upload['s3'])) $result['s3'] = $upload['s3'];
                         if (!$check && isset($upload['object_lock'])) $result['object_lock'] = $upload['object_lock'];
                     } catch (Throwable $error) {
                         $result = ['state'=>'failed', 'reason'=>Vault::reason($error)];

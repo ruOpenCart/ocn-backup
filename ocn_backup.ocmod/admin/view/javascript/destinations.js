@@ -63,6 +63,29 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
       add(card,'div',text('В очереди','Queued')+' · '+row.pending);
       add(card,'div',[labels[row.state],labels[row.reason],row.at && stamp(row.at)].filter(Boolean).join(' · ') || '—',
         row.state==='failed' ? 'text-danger' : 'text-body-secondary');
+      if (name==='s3'||name==='minio') {
+        const detail = add(card,'div',undefined,'border rounded my-2 p-2 small');
+        add(detail,'strong',text('Шифрование до отправки','Encrypted before upload'));
+        add(detail,'div',text('Объекты до 4 МиБ · проверка чтением','Objects up to 4 MiB · read-back verification'));
+        const m = row.s3;
+        if (m) {
+          const mib = n => (n/1048576).toLocaleString(ru?'ru-RU':'en-GB',{maximumFractionDigits:2});
+          add(detail,'div',text('Проверено частей','Parts verified')+' · '+m.parts+
+            text('  /  повторно использовано','  /  reused')+' · '+m.reused,'fw-bold text-success');
+          if (m.used !== null) {
+            add(detail,'div',text('После отправки в каталоге','Prefix after upload')+' · '+mib(m.used)+
+              (m.quota?' / '+mib(m.quota):'')+text(' МиБ',' MiB'));
+            if (m.quota) {
+              const bar = add(detail,'progress',undefined,'w-100');
+              bar.max=m.quota;
+              bar.value=m.used;
+              bar.setAttribute('aria-label',text('Занято в каталоге','Prefix usage'));
+            }
+          }
+        }
+        if (row.pending && row.reason==='quota') add(detail,'div',text('Проверьте лимит каталога и квоту сервиса. Копия остаётся в очереди.',
+          'Check the prefix limit and service quota. The backup stays queued.'),'text-danger');
+      }
       add(card,'div',text('Проба','Trial')+' · '+(labels[row.probe] || '—')+(row.probe_at?' · '+stamp(row.probe_at):''),'small mb-2');
       button(card,row.check ? text('Проверка в очереди','Check queued') : text('Проверить связь','Check connection'),()=>{
         if (window.confirm(text('Я проверил настройки на тестовом магазине и разрешаю обращение к хранилищу ','I tested the settings on a test store and allow a connection to ')+label+'?')) request('check',{provider:name,tested:'1'});
