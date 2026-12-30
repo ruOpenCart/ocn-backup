@@ -11,7 +11,9 @@ require_once __DIR__ . '/vault.php';
 
 // The admin process never opens a profile, reads credentials, or performs IO
 // against a remote service. Only CLI can publish a list of approved targets.
+require_once __DIR__.'/server_tasks.php';
 final class Destinations {
+    use ServerTasks;
     private const FILE = '/.destinations.json';
 
     private static function check(bool $ok, string $code = 'config'): void {
@@ -80,7 +82,8 @@ final class Destinations {
     }
 
     public static function pending(string $dir, string $id): bool {
-        return !empty(self::read($dir)['queue'][$id]);
+        $s=self::read($dir);
+        return !empty($s['queue'][$id]) || (($s['task']['kind']??'')==='push' && $s['task']['id']===$id);
     }
 
     public static function enqueue(string $dir, array $job): void {
@@ -115,7 +118,7 @@ final class Destinations {
                 'probe'=>$p['probe'] ?? 'pending', 'probe_at'=>$p['probe_at'] ?? 0
             ];
         }
-        return ['rows'=>$rows, 'rate'=>$s['rate'], 'worker'=>$s['worker']];
+        return ['server'=>self::serverView($s),'rows'=>$rows, 'rate'=>$s['rate'], 'worker'=>$s['worker']];
     }
 
     private static function discard(string $dir, string $id): void {
@@ -130,6 +133,7 @@ final class Destinations {
     public static function api(Engine $engine, array $post): array {
         $dir = self::base();
         $op = $post['op'] ?? 'status';
+        if (in_array($op,['policy','audit','push','pull'],true)) return self::configure($dir,$post);
         if ($op === 'status') return self::view(self::read($dir));
         self::check(in_array($op, ['save','check'], true) && ($post['tested'] ?? '') === '1', 'confirmation');
         return self::exclusive($dir, static function () use ($dir, $op, $post) {

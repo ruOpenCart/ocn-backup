@@ -69,7 +69,7 @@ trait Background {
                 return ['state' => 'idle'];
             }
             $this->requireTrue($job['binding'] === $this->binding());
-            $pause = self::limitOption('OCN_WORKER_PAUSE_MS',2000);
+            $pause = $this->effective('OCN_WORKER_PAUSE_MS',2000,'pause');
             while (!in_array($job['state'], ['done','failed'], true)) {
                 $job = $this->advance($job['id'], $job['cursor'], null, true);
                 // advance has released both the vault lock and the writer barrier.

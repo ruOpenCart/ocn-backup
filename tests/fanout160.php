@@ -76,6 +76,22 @@ $notify=new \OcnBackup\Notify(static function($channel,$to,$title,$body)use(&$se
 });
 $notify->worker();
 expect160(count($sent)===1 && str_contains($sent[0],'Unverified: 1') && !str_contains($sent[0],$id),'report');
+$queue=fn($op)=>Destinations::api($engine,['op'=>$op,'id'=>$id,'digest'=>$digest]+['hold'=>'8','pause'=>'15','hours'=>'4','providers'=>'sftp','tested'=>'1','ocn_risk_ack'=>'1']);
+$queue('policy');
+$service=fn()=>Destinations::service($engine,$factory)['state'];
+expect160($service()==='idle','idle');
+foreach(['audit','push','pull'] as $job){
+    if ($job==='pull') rename($sealed,$sealed.'.receiver');
+    $queue($job);
+    expect160($service()==='verified','service '.$job);
+}
+expect160(hash_file('sha256',$sealed)===$proof,'received');
+$queue('push');
+$old=file_get_contents("$keys/sftp.json");
+file_put_contents("$keys/sftp.json",str_replace('store','other',$old));
+expect160($service()==='failed','destination changed');
+file_put_contents("$keys/sftp.json",$old);
+echo "PASS queued audit, push, pull, target binding\n";
 $last=$remote->run('list','sftp')[0]['id'];
 $part=glob("/tmp/MOCK/sftp/ocn-$last-*.bin")[0];
 file_put_contents($part,'x');

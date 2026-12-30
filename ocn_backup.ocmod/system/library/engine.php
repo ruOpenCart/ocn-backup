@@ -47,11 +47,18 @@ final class Engine {
         return (int)$raw;
     }
 
+    private function effective(string $key,int $max,string $field): int {
+        require_once __DIR__.'/destinations.php';
+        $value=Destinations::limits($this->vault)[$field];
+        $this->requireTrue(is_int($value) && $value>=0 && $value<=$max,'config');
+        return max($value,self::limitOption($key,$max));
+    }
+
     public function health(): array {
         $free = disk_free_space($this->vault);
         try {
-            $days = self::limitOption('OCN_MIN_HOLD_DAYS',365);
-            $pause = self::limitOption('OCN_WORKER_PAUSE_MS',2000);
+            $days = $this->effective('OCN_MIN_HOLD_DAYS',365,'hold');
+            $pause = $this->effective('OCN_WORKER_PAUSE_MS',2000,'pause');
         } catch (RuntimeException) {
             $days = $pause = null;
         }
@@ -583,7 +590,7 @@ final class Engine {
             if (!empty($meta['files'])) {
                 $this->files()->verify($id, $meta['files'], !$published);
             }
-            $days = max(isset($job['safety']) ? 7 : 0, self::limitOption('OCN_MIN_HOLD_DAYS',365));
+            $days = max(isset($job['safety']) ? 7 : 0, $this->effective('OCN_MIN_HOLD_DAYS',365,'hold'));
             if ($days) {
                 $holds = $this->holds();
                 $holds[$id] = max($holds[$id] ?? 0, time() + $days * 86400);

@@ -50,10 +50,12 @@ try {
     $options = json_decode(getenv('OCN_OPTIONS') ?: '{}', true, 32, JSON_THROW_ON_ERROR);
     require_once __DIR__.'/library/monitor.php';
     require_once __DIR__.'/library/operations.php';
+    require_once __DIR__.'/library/destinations.php';
     $result = match ($action) {
         'audit' => (new \OcnBackup\Operations($engine))->audit($argv[4] ?? '', ($argv[5] ?? '') === 'queue'),
         'push','pull' => (new \OcnBackup\Operations($engine))->move($action,$argv[4],$argv[5],
             ($argv[6] ?? '') === 'TESTED_BACKED_UP_OFFLINE'),
+        'service' => ($argv[4]??'')==='--tested' ? \OcnBackup\Destinations::service($engine) : throw new InvalidArgumentException(),
         'health' => $engine->health(),
         'monitor' => \OcnBackup\Monitor::report($engine->overview()),
         'chain' => $engine->chain($argv[4]),
