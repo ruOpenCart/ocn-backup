@@ -8,6 +8,15 @@ use mysqli;
 /** Offline only. The caller holds the source vault and scratch directory locks. */
 final class TransferDrill {
     public static function run(TransferSource $source, TransferSource $seed, string $target, string $url): array {
+        return self::execute($source,$seed,$target,$url,true);
+    }
+
+    // Called under the vault lock after the scheduled restore and its cleanup.
+    public static function storefront(TransferSource $source, TransferSource $seed, string $target): void {
+        self::execute($source,$seed,$target,'http://127.0.0.1:49172/',false);
+    }
+
+    private static function execute(TransferSource $source, TransferSource $seed, string $target, string $url, bool $restore): array {
         $variant = TransferClone::validate($source, $seed);
         $prefix = $source->meta['prefix'];
         $origin = (string)getenv('OCN_DB_DATABASE');
@@ -34,7 +43,7 @@ final class TransferDrill {
         Transfer::check(!array_diff($required, $granted) && !array_diff($granted, [...$required,'INDEX','REFERENCES']), 'drill_grants');
         $db->query("SET SESSION time_zone='+00:00', sql_mode='STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO'");
         // Validate a real restore, without running any code from the untrusted shop.
-        self::scratch($db, $target, static function (string $root) use ($db, $source) {
+        if ($restore) self::scratch($db, $target, static function (string $root) use ($db, $source) {
             $source->restoreAll($db, $root);
             Transfer::check($db->query('SHOW TABLES')->num_rows === count($source->ranges), 'drill_restore');
         });

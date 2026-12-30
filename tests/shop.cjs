@@ -320,6 +320,10 @@ async function run(browser) {
       await openTab('schedule');
       if (lang==='en-gb') await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
       await page.waitForSelector('#bk-probe-result[data-state="'+state+'"]');
+      assert.match(await page.locator('#bk-probe-result').innerText(),lang==='ru-ru'?/Всего/:/Total/);
+      assert.match(await page.locator('#bk-probe-detail').innerText(),lang==='ru-ru'?/витрин/:/Storefront/);
+      if(state==='failed')assert.match(await page.locator('#bk-probe-reason').innerText(),lang==='ru-ru'?/права/:/privileges/);
+      else assert.ok(await page.locator('#bk-probe-reason').isHidden());
       assert.doesNotMatch(await page.locator('#bk-schedule').innerText(),/undefined|user_token|login_token|probe-secret/);
       await page.evaluate(()=>document.fonts.ready);
       await page.locator('#bk-schedule').screenshot({path:'screens/'+phase+'-'+process.env.ACCEPT_RUN+'-'+lang+'.png'});
@@ -350,6 +354,25 @@ async function run(browser) {
       await page.setViewportSize({width:1440,height:1024});
     }
     assert.deepEqual(errors, []);
+    // Render the sanitized offline runner report in the real schedule panel.
+    // The networked shop must never run the isolated clone.
+    const fixture='screens/storefront160-'+state+'.json';
+    if(process.env.ACCEPT_RUN?.startsWith('probe160-') && fs.existsSync(fixture)){
+      const isolated=JSON.parse(fs.readFileSync(fixture,'utf8'));
+      assert.equal(isolated.state,state);
+      await page.route('**/*backup.api*',async route=>{
+        if(!/name="action"\r?\n\r?\nstatus\r?\n/.test(route.request().postData()||''))return route.continue();
+        await route.fulfill({json:{...status,schedule:{...status.schedule,probe:isolated}}});
+      });
+      await page.reload();
+      await openTab('schedule');
+      await page.waitForSelector('#bk-probe-result[data-state="'+state+'"]');
+      assert.match(await page.locator('#bk-probe-detail').innerText(),state==='passed'?/витрина загружена/:/витрины не пройдена/);
+      if(state==='failed')assert.match(await page.locator('#bk-probe-reason').innerText(),/Главная страница/);
+      await page.evaluate(()=>document.fonts.ready);
+      await page.locator('.bk-probe').screenshot({path:'screens/storefront160-'+state+'.png'});
+      console.log('PASS isolated report rendering',state);
+    }
     console.log('PASS trial report',state);
     return;
   }

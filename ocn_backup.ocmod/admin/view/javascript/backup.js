@@ -241,12 +241,24 @@
     status.classList.toggle('bk-on', schedule.enabled);
     for (const key of ['next', 'last']) el(key).textContent = utc(schedule[key]);
     for (const key of ['kept', 'removed']) el(key).textContent = schedule[key];
+    const duration = ms => ms < 1000 ? ms + ' ' + t.probe_ms : (ms/1000).toLocaleString(undefined,{maximumFractionDigits:2}) + ' ' + t.probe_sec;
     const trial = schedule.probe;
     const result = el('probe-result');
     result.dataset.state = trial?.state || 'none';
     result.textContent = trial ? [t['probe_' + trial.state], utc(trial.at),
-      ...(trial.state === 'passed' ? [t.tables + ' ' + trial.tables, t.files + ' ' + trial.files] : [])
+      ...(Number.isInteger(trial.tables) ? [t.tables + ' ' + trial.tables, t.files + ' ' + trial.files] : []),
+      ...(Number.isFinite(trial.duration_ms) ? [t.probe_total + ' ' + duration(trial.duration_ms)] : [])
     ].join(' · ') : t.probe_none;
+    const detail = el('probe-detail');
+    detail.textContent = trial ? [
+      Number.isFinite(trial.restore_ms) && t.probe_restore + ' ' + duration(trial.restore_ms),
+      t['probe_site_' + trial.storefront],
+      Number.isFinite(trial.storefront_ms) && duration(trial.storefront_ms)
+    ].filter(Boolean).join(' · ') : '';
+    detail.hidden = !detail.textContent;
+    const reason = el('probe-reason');
+    reason.textContent = trial?.state === 'failed' ? (t['probe_error_' + trial.reason] || t.alert_probe) : '';
+    reason.hidden = !reason.textContent;
     if (!scheduleDirty) {
       el('enabled').checked = schedule.enabled;
       el('schedule-profile').value = schedule.profile;

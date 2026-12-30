@@ -32,6 +32,10 @@ $manifests = glob("$vault/*/manifest.json");
 if ($mode !== 'setup') {
     $probe = $state['probe'];
     $expected = in_array($mode,['deny','occupied'],true) ? 'failed' : 'passed';
+    ensure5($probe['duration_ms'] >= ($probe['restore_ms']??0) && $probe['duration_ms']>=0, 'Timing');
+    $reason=match($mode){'deny'=>'account','occupied'=>'directory',default=>null};
+    echo json_encode(array_intersect_key($probe,array_flip(['state','duration_ms','storefront','reason','restore_ms']))),PHP_EOL;
+    ensure5(($probe['reason']??null)===$reason && $probe['storefront']===($reason?'not_run':'disabled'),'Diagnostics');
     ensure5($probe['state'] === $expected,'Unexpected state ' . $probe['state']);
     ensure5($db->query("SHOW DATABASES LIKE 'ocnprobe%'")->fetch_all() === [['ocnprobeuntouched']], 'Schema leak');
     $db->query('SELECT * FROM ocnprobeuntouched.sentinel');

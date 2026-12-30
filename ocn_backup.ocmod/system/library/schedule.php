@@ -199,6 +199,16 @@ final class Schedule {
         if (!$state['enabled']) return $state;
         return $this->locked(function (array &$data) use ($now) {
             if (!$data['enabled']) return;
+            // We own the non-blocking schedule lock. A saved running probe lost its worker.
+            if (($data['probe']['state'] ?? '') === 'running') {
+                $data['probe']['state'] = 'failed';
+                $data['probe']['reason'] = 'interrupted';
+                $data['probes'][$data['probe']['profile']] = $data['probe'];
+                $last = array_key_last($data['stats']);
+                if ($last !== null) $data['stats'][$last]['state'] = 'probe_failed';
+                $this->alert($data, 'probe', $now);
+                $this->save($data);
+            }
             if (!$data['heartbeat'] || $data['heartbeat'] + 60 <= $now || $now < $data['heartbeat']) {
                 $data['heartbeat'] = $now;
             }
@@ -260,21 +270,34 @@ final class Schedule {
                 $previous = ($data['probe']['profile'] ?? $data['profile']) === $profile
                     ? $data['probe'] : ($data['probes'][$profile] ?? null);
                 if ($data['probe_days'] && (($previous['state'] ?? '') !== 'passed'
+                    || ($profile === 'full' && !in_array(getenv('OCN_PROBE_STOREFRONT'),[false,'','0'],true)
+                        && ($previous['storefront'] ?? '') !== 'passed')
                     || $now >= $previous['at'] + $data['probe_days'] * 86400)) {
                     $data['probe'] = ['state'=>'running', 'at'=>$now,'id'=>$job['id'],'profile'=>$profile];
                     $data['probes'][$profile] = $data['probe'];
                     $this->save($data);
                     $trialAt = hrtime(true);
+                    $report = [];
                     try {
-                        $details = $this->engine->rehearse($job);
+                        $details = $this->engine->rehearse($job,$report);
                         $data['probe'] = ['state'=>'passed','at'=>$now,'profile'=>$profile] + $details;
                         $data['pinned'][$profile] = $job['id'];
-                    } catch (Throwable) {
+                    } catch (Throwable $error) {
+                        $report['reason'] = match ($error->getMessage()) {
+                            'disk','busy','timeout','cleanup' => $error->getMessage(),
+                            'clone_catalog'=>'catalog', 'clone_admin'=>'admin', 'clone_search'=>'search',
+                            'drill_user','drill_grants'=>'account',
+                            'clone_schema','clone_edition','seed_used','seed_documents'=>'seed',
+                            default => $error instanceof \mysqli_sql_exception && in_array($error->getCode(),[1044,1045,1142,1143],true)
+                                ? 'account' : ($report['reason'] ?? 'integrity')
+                        };
                         $data['probe']['state'] = 'failed';
                         $data['stats'][$index]['state'] = 'probe_failed';
                         $this->alert($data, 'probe', $now);
                     } finally {
-                        $data['stats'][$index]['restore_ms'] = intdiv(hrtime(true) - $trialAt, 1000000);
+                        $data['probe'] += $report;
+                        $data['probe']['duration_ms'] = intdiv(hrtime(true) - $trialAt, 1000000);
+                        $data['stats'][$index]['restore_ms'] = $data['probe']['duration_ms'];
                         $data['probes'][$profile] = $data['probe'];
                         $this->save($data);
                     }
