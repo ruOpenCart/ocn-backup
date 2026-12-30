@@ -50,6 +50,12 @@ final class VaultStore {
         self::check(is_int($port) && $port > 0 && $port <= 65535);
         $this->base = ($ssh ? 'sftp://' : 'https://') . $c['host'] . ':' . $port;
         $this->dir = '/' . $c['directory'] . '/';
+        if (array_key_exists('nextcloud_user',$c)) {
+            $account=$c['nextcloud_user'];
+            self::check($provider==='webdav' && is_string($account)
+                && preg_match('/^[A-Za-z0-9_-][A-Za-z0-9_.@-]{0,127}$/D',$account));
+            $this->dir='/remote.php/dav/files/'.rawurlencode($account).$this->dir;
+        }
         $this->s3 = in_array($provider, ['s3','minio'], true);
         if (array_key_exists('prefix_bytes', $c)) {
             self::check($this->s3 && is_int($c['prefix_bytes']) && $c['prefix_bytes'] > 0);
@@ -250,6 +256,10 @@ final class VaultStore {
                 if (str_starts_with($path, $this->base . '/')) $path = substr($path, strlen($this->base));
                 $default = preg_replace('/:443$/', '', $this->base);
                 if (str_starts_with($path, $default . '/')) $path = substr($path, strlen($default));
+                if (isset($this->config['nextcloud_user'])) {
+                    self::check(!preg_match('/%(?:2f|5c|00)/i',$path),'remote');
+                    $path=str_replace('@','%40',$path);
+                }
                 self::check(str_starts_with($path, $this->dir), 'remote');
                 $name = substr($path, strlen($this->dir));
                 if (self::valid($name)) $objects[$name] = true;

@@ -113,6 +113,11 @@ final class Notify {
         }
     }
 
+    public function audit(int $end,int $total,int $failed,int $risks): int {
+        self::check($end>0 && $total>0 && $failed>=0 && $failed<=$total && $risks>=0);
+        return $this->queue('audit','report','',null,compact('end','total','failed','risks'));
+    }
+
     public function report(int $end, int $ok, int $bad, int $probes, int $bytes): int {
         $summary = compact('end','ok','bad','probes','bytes');
         self::check(min($summary) >= 0);
@@ -121,13 +126,13 @@ final class Notify {
 
     // Never persist or log arbitrary exception messages, remote responses, ids, addresses or tokens.
     public function enqueue(string $action, string $reason, string $provider = '', ?string $testChannel = null): int {
-        self::check($action !== 'report');
+        self::check(!in_array($action,['report','audit'],true));
         return $this->queue($action, $reason, $provider, $testChannel, null);
     }
 
     private function queue(string $action, string $reason, string $provider, ?string $testChannel, ?array $summary): int {
         $category = match ($action) {
-            'report' => 'report',
+            'report','audit' => 'report',
             'create' => 'backup', 'completed', 'schedule', 'history', 'probe' => $action,
             'upload','resume','download','rotate','list' => 'cloud',
             'test' => 'test',
@@ -153,7 +158,7 @@ final class Notify {
             if ($to === '') continue;
             $target = hash('sha256', $to);
             $key = hash('sha256', implode('|', [$channel, $target, $action, $reason, $provider])
-                . ($summary ? '|'.gmdate('o-W', $summary['end']) : ''));
+                . ($summary ? '|'.gmdate($action==='audit'?'Y-m-d':'o-W', $summary['end']) : ''));
             $item = compact('channel','target','category','action','reason','provider','key')
                 + ['attempt'=>0,'due'=>$now,'at'=>$now,'state'=>'queued','ru'=>$this->ru];
             if ($summary) $item['totals'] = $summary;
@@ -176,6 +181,11 @@ final class Notify {
         if ($item['category'] === 'report') {
             $n = $item['totals'];
             $date = gmdate('Y-m-d H:i', (int)$n['end']).' UTC';
+            if ($item['action']==='audit') {
+                $format=$ru?'%s. Хранилищ проверено — %d. Без подтверждения — %d. Замечаний на сервере — %d.'
+                    :'%s. Destinations checked: %d. Unverified: %d. Server issues: %d.';
+                return [$title,sprintf($format,$date,$n['total'],$n['failed'],$n['risks'])];
+            }
             $format = $ru
                 ? 'За 7 дней по %s. Успешных задач — %d. Ошибок — %d. Пробных восстановлений — %d. Объём копий — %.2f МиБ.'
                 : '7 days ending %s. Successful jobs — %d. Failures — %d. Successful trials — %d. Backup size — %.2f MiB.';

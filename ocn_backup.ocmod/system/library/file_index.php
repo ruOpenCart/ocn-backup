@@ -29,6 +29,17 @@ trait FileIndex {
         }
     }
 
+    public static function delta(string $a, array $before, string $b, array $after): array {
+        $stats = ['added'=>0,'removed'=>0,'changed'=>0,'same'=>0];
+        $old = self::entries($a,$before);
+        $new = self::entries($b,$after);
+        foreach (self::merge($old,$new) as [$x,$y]) {
+            $key = !$x ? 'added' : (!$y ? 'removed' : ($x['sha256'] === $y['sha256'] ? 'same' : 'changed'));
+            ++$stats[$key];
+        }
+        return $stats;
+    }
+
     // A null value is a selected file removed since the parent snapshot.
     public static function entries(string $dir, array $files, bool $includeRemoved = false): \Generator {
         if (!isset($files['index'])) {

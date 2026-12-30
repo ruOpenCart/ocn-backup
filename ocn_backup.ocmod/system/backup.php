@@ -49,7 +49,12 @@ try {
         (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'), $schema, $prefix);
     $options = json_decode(getenv('OCN_OPTIONS') ?: '{}', true, 32, JSON_THROW_ON_ERROR);
     require_once __DIR__.'/library/monitor.php';
+    require_once __DIR__.'/library/operations.php';
     $result = match ($action) {
+        'audit' => (new \OcnBackup\Operations($engine))->audit($argv[4] ?? '', ($argv[5] ?? '') === 'queue'),
+        'push','pull' => (new \OcnBackup\Operations($engine))->move($action,$argv[4],$argv[5],
+            ($argv[6] ?? '') === 'TESTED_BACKED_UP_OFFLINE'),
+        'health' => $engine->health(),
         'monitor' => \OcnBackup\Monitor::report($engine->overview()),
         'chain' => $engine->chain($argv[4]),
         'preview' => $engine->preview($argv[4] ?? 'database', array_slice($argv, 5), $options),

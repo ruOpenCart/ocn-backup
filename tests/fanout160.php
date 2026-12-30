@@ -33,3 +33,51 @@ expect160($rows['sftp']['state']==='transferred' && $rows['s3']['reason']==='quo
 $remote=new Vault($engine,$factory('sftp'));
 expect160($remote->run('verify-remote','sftp',$id,$state['probe']['sha256'])['state']==='verified','encrypted');
 echo "PASS standalone scheduled fallback, S3 quota queue, encrypted SFTP readback on mock transports\n";
+
+require_once '/package/system/library/operations.php';
+$ops=new \OcnBackup\Operations($engine,$factory);
+$digest=$state['probe']['sha256'];
+expect160($ops->move('push',$id,$digest,true)['state']==='verified','send');
+$id=$good['id'];
+$digest=$good['sha256'];
+expect160($ops->move('push',$id,$digest,true)['state']==='verified','new push');
+$sealed=getenv('OCN_BACKUP_DIR')."/.vault-$id.enc";
+$proof=hash_file('sha256',$sealed);
+rename($sealed,$sealed.'.sender');
+$mock['sftp']->fault='offline';
+try { $ops->move('pull',$id,$digest,true);throw new LogicException('offline'); } catch(RuntimeException){}
+$mock['sftp']->fault='';
+expect160($ops->move('pull',$id,$digest,true)['state']==='verified' && hash_file('sha256',$sealed)===$proof,'pull');
+$config['nextcloud_user']='vault';
+file_put_contents("$keys/webdav.json",json_encode($config));
+$dav=new VaultMock('webdav','/tmp/MOCK');
+$adapter=static function ($method,$url,$headers,$body) use ($dav) {
+    $prefix='/remote.php/dav/files/vault';
+    checkVault(str_contains($url,$prefix.'/store/'),'Nextcloud path');
+    [$status,$data]=$dav($method,str_replace($prefix,'',$url),$headers,$body);
+    return [$status,$method==='PROPFIND'?str_replace('/store/',$prefix.'/store/',$data):$data];
+};
+$nc=new Vault($engine,$adapter);
+$nc->run('upload','webdav',$id,$digest,true);
+expect160($nc->run('verify-remote','webdav',$id,$digest)['state']==='verified','Nextcloud');
+$dav->fault='href';
+try { $nc->run('list','webdav');throw new LogicException('foreign path'); } catch(RuntimeException){}
+$dav->fault='';
+putenv('OCN_NOTIFY_EVENTS=report');
+putenv('OCN_NOTIFY_TELEGRAM_CHAT=10001');
+putenv('OCN_NOTIFY_LANG=en-gb');
+$mock['s3']->fault='offline';
+$rep=$ops->audit('s3,sftp',true);
+expect160($rep['failed']===1 && $rep['status']['sftp']==='verified' && $rep['queued']===1,'audit');
+expect160($ops->audit('s3,sftp',true)['queued']===0,'dedup');
+$sent=[];
+$notify=new \OcnBackup\Notify(static function($channel,$to,$title,$body)use(&$sent){
+    $sent[]=$body;return 'sent';
+});
+$notify->worker();
+expect160(count($sent)===1 && str_contains($sent[0],'Unverified: 1') && !str_contains($sent[0],$id),'report');
+$last=$remote->run('list','sftp')[0]['id'];
+$part=glob("/tmp/MOCK/sftp/ocn-$last-*.bin")[0];
+file_put_contents($part,'x');
+expect160($ops->audit('sftp')['failed']===1,'corruption');
+echo "PASS direct SFTP push/pull, offline, Nextcloud, foreign href, audit, Telegram mock, corrupt remote\n";

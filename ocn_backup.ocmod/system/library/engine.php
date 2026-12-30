@@ -38,6 +38,36 @@ final class Engine {
         BackupAlert::send($this->db, $this->prefix, $action, $reason, $provider);
     }
 
+    private static function limitOption(string $key, int $max): int {
+        $raw = getenv($key);
+        if ($raw === false || $raw === '') return 0;
+        if (!preg_match('/^(0|[1-9][0-9]{0,3})$/D', $raw) || (int)$raw > $max) {
+            throw new RuntimeException('config');
+        }
+        return (int)$raw;
+    }
+
+    public function health(): array {
+        $free = disk_free_space($this->vault);
+        try {
+            $days = self::limitOption('OCN_MIN_HOLD_DAYS',365);
+            $pause = self::limitOption('OCN_WORKER_PAUSE_MS',2000);
+        } catch (RuntimeException) {
+            $days = $pause = null;
+        }
+        return [
+            'config'=>$days !== null,
+            'writable'=>is_writable($this->vault),
+            'space'=>$free !== false && $free > self::RESERVE,
+            'guard'=>$this->guarded(),
+            'sodium'=>extension_loaded('sodium'),
+            'curl'=>extension_loaded('curl'),
+            'zip'=>class_exists(\ZipArchive::class),
+            'hold_days'=>$days,
+            'pause_ms'=>$pause
+        ];
+    }
+
     private function requireTrue(bool $ok, string $code = 'snapshot'): void {
         if (!$ok) {
             throw new RuntimeException($code);
@@ -356,6 +386,13 @@ final class Engine {
     }
 
     // Called under whileIdle's vault lock. Never trust a client-supplied path.
+    public function assertTestedPoint(string $id,string $digest): void {
+        $trial=$this->load('.last-restore.json');
+        $this->requireTrue(($trial['state']??'')==='passed' && $trial['id']===$id
+            && hash_equals($trial['sha256'],$digest) && $trial['at']<=time() && $trial['at']>=time()-86400);
+        $this->assertSafetyCopy($id,$digest);
+    }
+
     public function assertSafetyCopy(string $id, string $digest): void {
         $this->validateId($id);
         $meta = $this->metadata($id);
@@ -546,9 +583,10 @@ final class Engine {
             if (!empty($meta['files'])) {
                 $this->files()->verify($id, $meta['files'], !$published);
             }
-            if (isset($job['safety'])) {
+            $days = max(isset($job['safety']) ? 7 : 0, self::limitOption('OCN_MIN_HOLD_DAYS',365));
+            if ($days) {
                 $holds = $this->holds();
-                $holds[$id] = time() + 7 * 86400;
+                $holds[$id] = max($holds[$id] ?? 0, time() + $days * 86400);
                 $this->save('.holds.json', $holds);
             }
             $this->requireTrue($published || rename($stage, $final));
@@ -763,15 +801,21 @@ final class Engine {
         $this->validateId($second);
         $this->requireTrue($first !== $second);
         return $this->locked(function () use ($first, $second, $a, $b) {
-            $items = $full = [];
+            $items = $full = $sets = [];
             foreach ([$first=>$a, $second=>$b] as $id=>$digest) {
                 $meta = $this->metadata($id);
                 $this->requireTrue(hash_equals($meta['sha256'], $digest)
                     && Snapshot::compatible($meta['package'], $this->version));
+                $sets[] = $meta['files'] ?? null;
                 $items[] = SnapshotCatalog::inspect("$this->vault/$id", $meta, $this->prefix);
                 $full[] = in_array($meta['profile'] ?? '', ['database','full','update'], true);
             }
-            return SnapshotCatalog::compare($items[0], $items[1], $full[0], $full[1]);
+            $files = null;
+            if ($sets[0] && $sets[1]) {
+                $files = Files::delta("$this->vault/$first",$sets[0],"$this->vault/$second",$sets[1]);
+                $files['partial'] = array_keys($sets[0]['groups']) !== array_keys($sets[1]['groups']);
+            }
+            return ['file_delta'=>$files] + SnapshotCatalog::compare($items[0], $items[1], $full[0], $full[1]);
         });
     }
 
@@ -795,12 +839,17 @@ final class Engine {
         }
     }
 
+    public function saveAudit(array $result): void {
+        $this->locked(fn() => $this->save('.audit.json',$result));
+    }
+
     public function overview(): array {
         $state = $this->status();
         $state['trash'] = array_values($this->recycled());
         $state['holds'] = $this->holds();
         $state['last_restore'] = $this->load('.last-restore.json');
         $state['server_now'] = time();
+        $state['audit'] = $this->load('.audit.json');
         try {
             $state['usage'] = $this->usage($state['copies']);
             unset($state['usage']['samples']);
