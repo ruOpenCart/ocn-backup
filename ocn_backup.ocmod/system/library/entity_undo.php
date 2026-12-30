@@ -65,7 +65,7 @@ trait EntityUndo {
             if ($stmt->affected_rows!==$count || $this->db->warning_count) throw new \RuntimeException('delete');
         }
         if (!hash_equals($receipt['before'], $this->storeDigest())) throw new \RuntimeException('different');
-        if (!$this->db->commit()) throw new \RuntimeException('commit');
+        $this->commitEntity($receipt, true);
         return ['state'=>'undone','checkpoint'=>$receipt['checkpoint']];
     }
 }

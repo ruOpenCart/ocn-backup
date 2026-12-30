@@ -47,6 +47,25 @@ function disk_free_space(string $path): float|false {
     return \disk_free_space($path);
 }
 
+// Faults only in this isolated fixture. Interrupt at the durable intent or after the real commit.
+function rename($from, $to): bool {
+    global $interrupt;
+    if (!empty($interrupt) && str_starts_with(basename($to), '.entity-')) {
+        $entry = json_decode(file_get_contents($from),true);
+        if ($interrupt === 'before' && $entry['state'] === 'pending') {
+            $interrupt = null;
+            $observer = new \mysqli('db','root',DB_PASSWORD);
+            $sessions = $observer->query("SELECT ID FROM information_schema.PROCESSLIST WHERE DB='shop' AND USER='recover'")->fetch_all();
+            expect(count($sessions)===1,'recover connection');
+            $observer->query('KILL CONNECTION '.(int)$sessions[0][0]);
+        } elseif ($interrupt === 'after' && $entry['state'] !== 'pending') {
+            $interrupt = null;
+            throw new \RuntimeException('lost response');
+        }
+    }
+    return \rename($from,$to);
+}
+
 function plan(): string {
     $plan = Entity::admin('category', 3, null, '');
     expect($plan['state'] === 'ready', 'preview ' . implode(',', $plan['blockers']));
@@ -60,7 +79,8 @@ if ($fault) {
     require '/module/system/guard.php';
     $digest = plan();
     try {
-        Entity::admin('category', 3, $digest, CONFIRM);
+        $queued = Entity::prepare('category',3,1,$digest);
+        Runtime::open('/tmp/web','db',3306,'root',DB_PASSWORD,'shop','oc_')->worker($queued['id']);
     } catch (\Throwable $error) {
         if ($argv[1] === 'disk' && $error->getMessage() === 'disk') exit(10);
         if ($argv[1] === 'database' && $error instanceof \mysqli_sql_exception && in_array($error->getCode(), [2006,2013], true)) exit(11);
@@ -125,13 +145,55 @@ foreach (['disk'=>10,'database'=>11,'timeout'=>255] as $case => $code) {
 require '/module/system/guard.php';
 $engine = Runtime::open('/tmp/web', 'db', 3306, 'root', DB_PASSWORD, 'shop', 'oc_');
 for ($steps = 0; $steps < 20 && $job['state'] !== 'done'; $steps++) {
-    $job = $engine->step($job['id'], $job['cursor']);
+    $job = $engine->worker($job['id']);
 }
 expect($job['state'] === 'done' && $read() === $initial, 'resume snapshot only');
 echo "PASS resumed snapshot without applying category\n";
 
 $digest = plan();
-$result = Entity::admin('category', 3, $digest, CONFIRM);
+function preparePoint(string $digest): array {
+    global $engine;
+    $point = Entity::prepare('category',3,1,$digest)['id'];
+    expect(Entity::review('category',3,1,$digest,$point)['state']==='pending','pending');
+    $engine->worker($point);
+    return Entity::review('category',3,1,$digest,$point)['checkpoint'];
+}
+$point = preparePoint($digest);
+$db->query("UPDATE trial.oc_category_description SET name='changed'");
+expect(Entity::review('category',3,1,$digest,$point['id'])['state']==='blocked','source changed');
+expect(Entity::admin('category',3,$digest,CONFIRM,null,$point,1)['state']==='blocked' && $initial===$read(),'apply changed');
+$db->query("UPDATE trial.oc_category_description SET name='Фото'");
+echo "PASS changed source rejected by review and final write\n";
+foreach (['consent','operator','integrity'] as $failure) {
+    $path = '/vault/'.$point['id'].'/data.sql';
+    $sql = file_get_contents($path);
+    if ($failure==='integrity') file_put_contents($path,chr(ord($sql[0])^1).substr($sql,1));
+    try {
+        Entity::admin('category',3,$digest,$failure==='consent'?'':CONFIRM,null,$point,$failure==='operator'?2:1);
+        throw new \RuntimeException('unexpected write');
+    } catch (\InvalidArgumentException|\RuntimeException $e) {
+        expect(($failure==='consent' ? $e instanceof \InvalidArgumentException : $e->getMessage()==='snapshot')
+            && $initial===$read(),$failure);
+    } finally {
+        if ($failure==='integrity') file_put_contents($path,$sql);
+    }
+}
+echo "PASS missing consent, different operator and damaged point refused before write\n";
+$interrupt = 'before';
+try {
+    Entity::admin('category',3,$digest,CONFIRM,null,$point,1);
+    throw new \RuntimeException('expected disconnect');
+} catch (\mysqli_sql_exception $error) {
+    expect(in_array($error->getCode(),[2006,2013],true),'disconnect');
+}
+expect(Entity::outcome('category',3,1,$point['id'],false)['state']==='unchanged' && $initial===$read(),'rollback');
+try {
+    Entity::admin('category',3,$digest,CONFIRM,null,$point,1);
+    throw new \RuntimeException('replayed');
+} catch (\RuntimeException $e) { expect($e->getMessage()==='duplicate','duplicate'); }
+echo "PASS killed connection before COMMIT, unchanged, replay rejected\n";
+$point = preparePoint($digest);
+$result = Entity::admin('category', 3, $digest, CONFIRM,null,$point,1);
 $applied = $read();
 expect($result['state'] === 'applied' && count($applied['category']) === 2
     && $applied['category_description'] === [['3','Фото']] && $applied['category_path'] === [['3','3','0']], 'apply');
@@ -142,13 +204,26 @@ $path = '/vault/'.$checkpoint['id'].'/data.sql';
 $sql = file_get_contents($path);
 file_put_contents($path, chr(ord($sql[0]) ^ 1) . substr($sql, 1));
 try {
-    Entity::admin('category', 3, $digest, CONFIRM, $receipt);
+    Entity::admin('category', 3, $digest, CONFIRM, $receipt,null,1);
     throw new \RuntimeException('undo accepted corruption');
 } catch (\RuntimeException $error) {
     expect($error->getMessage() === 'snapshot' && $read() === $applied, 'corrupt SQL undo refusal');
 }
 echo "PASS applied category, corrupt checkpoint blocked undo\n";
 file_put_contents($path, $sql);
-$undo = Entity::admin('category', 3, $digest, CONFIRM, $receipt);
-expect($undo['state'] === 'undone' && $read() === $initial, 'undo');
-echo "PASS intact checkpoint allowed undo, original rows restored\n";
+$interrupt = 'after';
+try { Entity::admin('category',3,$digest,CONFIRM,$receipt,null,1); }
+catch (\RuntimeException $e) { expect($e->getMessage()==='lost response','undo loss'); }
+expect(!$interrupt && Entity::outcome('category',3,1,$point['id'],true)['state']==='undone' && $read()===$initial,'undo');
+echo "PASS lost undo reply, original rows restored\n";
+$point = preparePoint($digest);
+$interrupt = 'after';
+try { Entity::admin('category',3,$digest,CONFIRM,null,$point,1); }
+catch (\RuntimeException $e) { expect($e->getMessage()==='lost response','apply loss'); }
+expect(!$interrupt && $read()===$applied,'committed');
+expect(Entity::outcome('category',3,2,$point['id'],false)['state']==='unknown','operator');
+$db->query("UPDATE shop.oc_category SET parent_id=5 WHERE category_id=9");
+expect(Entity::outcome('category',3,1,$point['id'],false)['state']==='unknown','divergence');
+$db->query("UPDATE shop.oc_category SET parent_id=0 WHERE category_id=9");
+expect(Entity::outcome('category',3,1,$point['id'],false)['state']==='applied' && $read()===$applied,'reconciled');
+echo "PASS lost apply reply, other operator and changed DB unknown, matching data confirmed\n";

@@ -7,8 +7,10 @@ require_once __DIR__ . '/entity_images.php';
 require_once __DIR__ . '/entity_links.php';
 require_once __DIR__ . '/entity_undo.php';
 
+require_once __DIR__ . '/entity_safety.php';
+
 final class Entity {
-    use EntityLinks, EntityUndo;
+    use EntityLinks, EntityUndo, EntitySafety;
 
     private const TABLES = [
         'product' => ['product', 'product_description', 'product_image', 'product_attribute',
@@ -37,29 +39,29 @@ final class Entity {
             (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'));
     }
 
-    public static function admin(string $type, int $id, ?string $digest, string $confirmation, ?array $undo = null): array {
-        if (!defined('DIR_CATALOG') || getenv('OCN_ENTITY_OFFLINE_TARGET') !== DB_DATABASE
-            || !getenv('OCN_RESTORE_DIR') || !getenv('OCN_ENTITY_PASSWORD')) throw new \InvalidArgumentException();
+    public static function admin(string $type, int $id, ?string $digest, string $confirmation, ?array $undo = null,
+        ?array $checkpoint = null, int $operator = 0): array {
+        $engine = self::adminEngine();
         if (!isset(self::TABLES[$type]) || $id < 1 || ($undo !== null && ($digest === null
-            || getenv('OCN_ENTITY_UNDO') !== '1' || empty($undo['checkpoint'])))
-            || ($digest !== null && ($confirmation !== 'TESTED_BACKED_UP_OFFLINE'
-            || !preg_match('/^[a-f0-9]{64}$/D', $digest)))) throw new \InvalidArgumentException();
-        $engine = Runtime::open(dirname(DIR_APPLICATION), DB_HOSTNAME, (int)DB_PORT, DB_USERNAME, DB_PASSWORD, DB_DATABASE, DB_PREFIX);
-        $checkpoint = $undo['checkpoint'] ?? null;
-        if ($digest !== null && !$undo) {
-            $job = $engine->start('full');
-            do {
-                $job = $engine->step($job['id'], $job['cursor']);
-            } while (!in_array($job['state'], ['failed','done'], true));
-            if ($job['state'] !== 'done' || $job['consistency'] !== 'frozen') throw new \RuntimeException('safety');
-            $engine->protect($job['id'], $job['sha256'], 7);
-            $checkpoint = ['id'=>$job['id'], 'digest'=>$job['sha256']];
+            || getenv('OCN_ENTITY_UNDO') !== '1' || empty($undo['checkpoint'])))) throw new \InvalidArgumentException();
+        $checkpoint = $undo['checkpoint'] ?? $checkpoint;
+        $operation = '';
+        if ($digest !== null) {
+            if (!$checkpoint || $confirmation !== 'TESTED_BACKED_UP_OFFLINE') throw new \InvalidArgumentException();
+            $operation = self::operationKey($type,$id,$operator,$checkpoint['id'],$undo !== null);
         }
-        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine) {
-            if ($checkpoint) $engine->assertSafetyCopy($checkpoint['id'], $checkpoint['digest']);
+        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine, $operator, $operation) {
+            if ($digest !== null) {
+                if (!$undo) {
+                    $job = $engine->safetyStatus($checkpoint['id'],self::scope($type,$id,$operator,$digest));
+                    if ($job['state'] !== 'done' || $job['sha256'] !== $checkpoint['digest']) throw new \RuntimeException('safety');
+                }
+                if ($engine->entityJournal($operation)) throw new \RuntimeException('duplicate');
+                $engine->assertSafetyCopy($checkpoint['id'], $checkpoint['digest']);
+            }
             $run = static fn() => self::process((string)getenv('OCN_RESTORE_DATABASE'), DB_DATABASE, DB_PREFIX, $type, $id,
                 $digest, $confirmation, dirname(DIR_APPLICATION), getenv('OCN_RESTORE_DIR') . '/web/image',
-                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo, $engine);
+                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo, $engine, $operation);
             $result = $digest === null ? $run() : Writers::pause($run);
         });
         if ($checkpoint) $result['checkpoint'] = $checkpoint;
@@ -68,7 +70,7 @@ final class Entity {
 
     private static function process(string $source, string $target, string $prefix, string $type, int $id,
         ?string $digest, string $confirmation, string $web, string $images, string $host, int $port,
-        string $user, string $password, bool $held = false, ?array $undo = null, ?Engine $engine = null): array {
+        string $user, string $password, bool $held = false, ?array $undo = null, ?Engine $engine = null, string $operation = ''): array {
         foreach ([$source, $target, $prefix] as $name) {
             if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $name)) throw new \InvalidArgumentException();
         }
@@ -94,6 +96,8 @@ final class Entity {
             $job = new self($db, $source, $target, $prefix, $type, $id,
                 new EntityImages($images, $web));
             if ($held) {
+                $job->journal = $engine;
+                $job->operation = $operation;
                 $job->maintenance();
                 $names = [];
                 foreach (self::TABLES[$type] as $table) {
@@ -159,7 +163,8 @@ final class Entity {
                 throw $error;
             }
             // Lost replies during COMMIT are ambiguous. Never delete potentially referenced files then.
-            if (!$this->db->commit()) throw new \RuntimeException('commit');
+            if ($admin) $this->commitEntity($plan['receipt'], false);
+            elseif (!$this->db->commit()) throw new \RuntimeException('commit');
         }
         return $plan + ['state' => $digest === null ? 'ready' : 'applied', 'digest' => $hash, 'blockers' => []];
     }

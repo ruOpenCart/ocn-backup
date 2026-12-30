@@ -166,24 +166,67 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
     const id=label(form,'ID',node('input'));
     id.type='number';id.min=1;id.max=2147483647;id.value='1';
     if(box.dataset.entity==='1'){
-      const preview=button(form,tr('Проверить и показать план','Review restore plan'),()=>run(false),'primary');
+      const preview=button(form,tr('Проверить и показать план','Review restore plan'),()=>run('entity_plan'),'primary');
       preview.id='bk-record-plan';
       const panel=add(help,'div',undefined,'bx-plan');
       panel.id='bk-record-result';
       panel.setAttribute('aria-live','polite');
       const clear=()=>{panel.replaceChildren();delete panel.dataset.state;};
       for(const field of [type,id])field.addEventListener('input',clear);
-      async function run(apply,token){
+      const review=button(form,tr('Проверить страховочную копию','Check safety backup'),()=>run('entity_check'),'outline-primary');
+      review.id='bk-record-check';
+      const key=()=> 'ocn-backup-point-'+type.value+'-'+id.value;
+      async function outcome(reverse,point){
+        let hint='';
+        try{hint=sessionStorage.getItem(key())||'';}catch{ /* storage disabled */ }
+        const value=point||prompt(tr('ID страховочной копии','Safety backup ID'),hint);
+        if(!value)return;
+        clear();
+        try{
+          const reply=await request('entity_result',{kind:type.value,record:id.value,point:value,reverse:reverse?1:0});
+          const text={
+            applied:tr('Восстановление подтверждено','Restore confirmed'),
+            undone:tr('Откат подтверждён','Undo confirmed'),
+            unchanged:tr('База соответствует состоянию до операции. Проверьте изображения.','Database matches the previous state. Check images.')
+          }[reply.state];
+          if(!text)throw Error();
+          panel.dataset.state=reply.state;
+          add(panel,'b',text);
+          add(panel,'small',value);
+        }catch(e){
+          panel.dataset.state='unknown';
+          panel.textContent=tr('Исход не установлен. Не повторяйте запись. Проверьте БД, файлы и ID страховочной копии.','Outcome unknown. Do not retry. Inspect the database, files and safety backup ID.');
+        }
+      }
+      const results=add(help,'details');
+      add(results,'summary',tr('Проверить результат после обрыва связи','Check outcome after disconnection'));
+      button(results,tr('Результат восстановления','Restore result'),()=>outcome(false),'outline-secondary');
+      button(results,tr('Результат отката','Undo result'),()=>outcome(true),'outline-secondary');
+      async function run(action,token,point){
+        const apply=action==='entity_prepare'||action==='entity_apply';
         if(!id.reportValidity()||!id.value)return;
         clear();
-        preview.disabled=type.disabled=id.disabled=true;
-        panel.textContent=apply?tr('Создаём полную страховочную копию и проверяем данные. Не закрывайте страницу…','Creating and verifying a full safety backup. Keep this page open…'):tr('Проверка…','Checking…');
+        review.disabled=preview.disabled=type.disabled=id.disabled=true;
+        panel.textContent=tr('Проверка…','Checking…');
         try{
-          const data=await request(apply?'entity_apply':'entity_plan',{
+          if(point){try{sessionStorage.setItem(key(),point);}catch{ /* optional hint */ }}
+          const data=await request(action,{
             kind:type.value,record:id.value,...(apply?{token,tested:1,ocn_risk_ack:1}:{})
           });
           panel.replaceChildren();
           panel.dataset.state=data.state;
+          if(['pending','running','verifying','failed'].includes(data.state)){
+            const text={
+              pending:tr('Копия в очереди. На сервере должен работать CLI worker.','Queued. The server must run the CLI worker.'),
+              running:tr('Создаётся страховочная копия','Creating safety backup'),
+              verifying:tr('Проверяется страховочная копия','Verifying safety backup'),
+              failed:tr('Создание копии прервано. Получите новый план.','Backup failed. Request a new plan.')
+            };
+            add(panel,'b',text[data.state]);
+            add(panel,'small',data.id+' · '+tr('Файлы','Files')+' '+(data.files_processed||0)+' / '+data.files_total+' · '+tr('Таблицы','Tables')+' '+data.processed+' / '+data.total);
+            add(panel,'p',tr('Данные магазина не изменены. После завершения нажмите «Проверить страховочную копию» и подтвердите новый план.','No store changes. When complete, click Check safety backup and confirm the refreshed plan.'));
+            return;
+          }
           const done=data.state==='applied', blocked=data.state==='blocked';
           add(panel,'b',done?tr('Запись восстановлена','Record restored'):blocked?tr('Восстановление заблокировано','Restore blocked'):tr('Можно восстановить','Ready to restore'),blocked?'text-danger':'text-success');
           add(panel,'p',data.source+' → '+data.target+' · '+type.selectedOptions[0].text+' #'+data.id+' · '+tr('Строк','Rows')+' '+Object.values(data.tables).reduce((a,b)=>a+b,0));
@@ -211,7 +254,7 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
                   add(panel,'small',data.checkpoint.id);
                   panel.dataset.state='undone';
                 }catch(e){
-                  add(point,'p',tr('Откат не подтверждён. Проверьте данные и страховочную копию перед любыми дальнейшими действиями.','Undo not confirmed. Check the data and safety backup before proceeding.'),'text-danger');
+                  await outcome(true,data.checkpoint.id);
                 }finally{type.disabled=id.disabled=preview.disabled=false;}
               },'outline-danger');
               undo.id='bk-record-undo';undo.disabled=true;undo.classList.add('mt-3');
@@ -224,16 +267,21 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
             add(more,'summary',tr('Причины блокировки','Blocking checks')+' · '+data.blockers.length);
             for(const issue of data.blockers)add(more,'small',issue);
           }else if(!done){
-            add(panel,'p',tr('Перед записью будет создана полная копия с защитой на 7 дней. Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','A full backup protected for 7 days will be created before writing. Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
+            add(panel,'p',tr('Запись требует проверенной полной копии с защитой на 7 дней. Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','Writing requires a verified full backup protected for 7 days. Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
             const consent=add(panel,'label');
             const ack=add(consent,'input');ack.type='checkbox';ack.className='form-check-input me-2';
             consent.append(tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию базы и файлов, остановил запись и понимаю последствия.','I tested on a test store, kept an independent database and file backup, stopped writes and understand the consequences.'));
-            const submit=button(panel,tr('Восстановить запись','Restore record'),()=>run(true,data.token),'danger');
+            const submit=button(panel,data.checkpoint?tr('Восстановить запись','Restore record'):tr('Создать страховочную копию','Queue safety backup'),
+              ()=>run(data.checkpoint?'entity_apply':'entity_prepare',data.token,data.checkpoint?.id),'danger');
             submit.id='bk-record-apply';submit.classList.add('mt-3','d-block');submit.disabled=true;
             ack.onchange=()=>submit.disabled=!ack.checked;
           }
-        }catch(e){panel.textContent=e.message+' '+tr('Сверьте результат в магазине перед повтором. Получите новый план.','Check the store before retrying. Obtain a new plan.');}
-        finally{preview.disabled=type.disabled=id.disabled=false;}
+        }catch(e){
+          if(point)await outcome(false,point);
+          else if(action==='entity_check')panel.textContent=tr('Проверка пока недоступна. Во время снимка магазин может кратковременно не отвечать. Повторите проверку через несколько секунд. Если сессия истекла, получите новый план.','Check unavailable. The store may briefly pause during backup. Check again in a few seconds. If the session expired, request a new plan.');
+          else panel.textContent=e.message+' '+tr('Проверьте очередь или получите новый план.','Check the queue or request a new plan.');
+        }
+        finally{review.disabled=preview.disabled=type.disabled=id.disabled=false;}
       }
     }else add(help,'small',tr('Для записи из админки включите обслуживание, остановите запись и настройте отдельную учётную запись на сервере.','To restore here, enable maintenance, stop writes and configure a separate database user on the server.'));
     const cli=add(help,'details');

@@ -234,8 +234,8 @@ final class Engine {
         return $this->begin('full', [], [], null, $ticket);
     }
 
-    private function begin(string $profile, array $selection, array $input, ?int $automatic, ?string $ticket = null, bool $background = false): array {
-        return $this->locked(function () use ($profile, $selection, $input, $automatic, $ticket, $background) {
+    private function begin(string $profile, array $selection, array $input, ?int $automatic, ?string $ticket = null, bool $background = false, ?string $safety = null): array {
+        return $this->locked(function () use ($profile, $selection, $input, $automatic, $ticket, $background, $safety) {
             $previous = $this->load('job.json');
             if ($ticket !== null && ($previous['point_ticket'] ?? null) === $ticket) {
                 $this->requireTrue($previous['prefix'] === $this->prefix && $previous['source'] === $this->source());
@@ -279,6 +279,10 @@ final class Engine {
                 }
             }
             if ($background) {
+                if ($safety !== null) {
+                    $this->requireTrue($profile === 'full' && $job['consistency'] === 'frozen');
+                    $job['safety'] = $safety;
+                }
                 $job['background'] = true;
                 $job['binding'] = $this->binding();
                 $job['files_total'] = $plan['files']['count'] ?? 0;
@@ -500,6 +504,11 @@ final class Engine {
             Snapshot::verifyExtras($published ? $final : $stage, $meta);
             if (!empty($meta['files'])) {
                 $this->files()->verify($id, $meta['files'], !$published);
+            }
+            if (isset($job['safety'])) {
+                $holds = $this->holds();
+                $holds[$id] = time() + 7 * 86400;
+                $this->save('.holds.json', $holds);
             }
             $this->requireTrue($published || rename($stage, $final));
             if (isset($job['automatic'])) {
@@ -776,7 +785,7 @@ final class Engine {
         }
         usort($copies, static fn ($a, $b) => strcmp($b['completed'], $a['completed']));
         if (!empty($job['background'])) {
-            unset($job['binding']);
+            unset($job['binding'], $job['safety']);
             if ($job['state'] !== 'done') unset($job['sha256']);
         }
         return ['job' => $job, 'copies' => $copies, 'log' => $this->load('log.json') ?? []];

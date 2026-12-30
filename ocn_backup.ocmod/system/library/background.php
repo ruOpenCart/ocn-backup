@@ -14,6 +14,26 @@ trait Background {
         return $this->summaryOfJob($this->begin($profile, [], [], null, null, true));
     }
 
+    public function enqueueSafety(string $scope): array {
+        return $this->summaryOfJob($this->begin('full', [], [], null, null, true, $scope));
+    }
+
+    public function safetyStatus(string $id, string $scope): array {
+        $this->validateId($id);
+        $job = $this->load('job.json');
+        $this->requireTrue(($job['id'] ?? '') === $id && ($job['safety'] ?? null) === $scope
+            && $job['binding'] === $this->binding());
+        return $this->summaryOfJob($job);
+    }
+
+    // Call only while holding the vault lock. No row contents or credentials.
+    public function entityJournal(string $key, ?array $entry = null): ?array {
+        $this->requireTrue((bool)preg_match('/^[a-f0-9]{64}$/D', $key));
+        $file = ".entity-$key.json";
+        if ($entry !== null) $this->save($file, $entry);
+        return $this->load($file);
+    }
+
     private function summaryOfJob(array $job): array {
         $fields = ['id','state','profile','cursor','processed','total','bytes','verified','files_total',
             'files_processed','reused_bytes','heartbeat','error'];

@@ -24,7 +24,7 @@ php system/backup.php worker opencart oc_
 php docker/ports.php backup temp vanilla -- pwsh -NoProfile -File ocn/backup/tests/background160.ps1
 ~~~
 
-Проверенный ZIP в tests/screens/1.6.0-alpha.1/ocn_backup.ocmod.zip. SHA-256 `4ecf47a0a631c4d7fed34e6ba2320a11e5ae0127431546f21769da7524ddbd1c`. OpenCart 4.1.0.4, PHP 8.1.34, MariaDB 11.4.14. ZIP распакован в каталог расширения. Применены тестовые BLOB и одноразовые учётные записи. Проверки Check-Module, Kit 0.2.0 и синтаксиса JS прошли.
+Проверенный ZIP первого этапа на коммите 4f40996. При следующей сборке файл tests/screens/1.6.0-alpha.1/ocn_backup.ocmod.zip заменяется. [Протокол второго этапа](SAFETY160.md). SHA-256 `4ecf47a0a631c4d7fed34e6ba2320a11e5ae0127431546f21769da7524ddbd1c`. OpenCart 4.1.0.4, PHP 8.1.34, MariaDB 11.4.14. ZIP распакован в каталог расширения. Применены тестовые BLOB и одноразовые учётные записи. Проверки Check-Module, Kit 0.2.0 и синтаксиса JS прошли.
 
 1. Отдельная задача database. SIGKILL после проверки 8 МиБ, замена байта в первом блоке, повторный запуск. Получен failed/verify без готовой копии.
 2. Полный снимок. Остановки SIGKILL после 512 файлов, трёх таблиц, первого проверенного блока и переименования каталога до фиксации done. Между запусками ID и курсор сохранялись, блокировка освобождалась, список копий оставался пустым. Параллельные worker и enqueue вернули 75. Отказаны ручной step и неверный префикс.

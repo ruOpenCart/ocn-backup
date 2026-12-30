@@ -1,6 +1,7 @@
 param([ValidateSet('mariadb:11.4','mysql:8.4')][string]$Engine='mariadb:11.4')
 $ErrorActionPreference='Stop'
-$p='bksafety150'+[guid]::NewGuid().ToString('N').Substring(0,10)
+$p=$env:OCN_PROJECT
+if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') { throw 'Use docker/ports.php backup temp vanilla' }
 $dc=@('compose','-p',$p,'-f',"$PSScriptRoot/safety150.yaml")
 $env:ENTITY_DB=$Engine
 $env:ENTITY_PASSWORD=[guid]::NewGuid().ToString('N')

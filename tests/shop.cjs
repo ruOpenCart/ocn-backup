@@ -75,6 +75,9 @@ async function run(browser) {
   const post = async (action, fields={}, status=200) => {
     const timeout = ['step','download','restore','entity_apply'].includes(action) ? 120000 : 30000;
     const res = await request.post(url(route+'.api'),{form:{action,csrf,...fields},timeout});
+    if (action==='status' && res.status()===503 && process.env.ACCEPT_RUN?.startsWith('safety160-')) {
+      return {paused:true};
+    }
     if (res.status()!==status) console.log('HTTP',action,res.status());
     assert.equal(res.status(),status);
     return action === 'download' ? res.body() : res.json();
@@ -87,11 +90,20 @@ async function run(browser) {
   const read = await login(observer,'observer');
   await observer.goto(read(route));
   const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
-  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','transfer_items','protect','undo','purge','rules','destinations','entity_plan','entity_apply','entity_undo','budget']) {
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','transfer_items','protect','undo','purge','rules','destinations','entity_plan','entity_prepare','entity_check','entity_result','entity_apply','entity_undo','budget']) {
     const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
     assert.equal(res.status(),403);
   }
   await observer.close();
+  if(process.argv[2]==='safety-first'){
+    let job=await post('start',{profile:'full'});
+    for(let n=0;n<20 && job.state!=='done';n++)job=await post('step',{id:job.id,cursor:job.cursor});
+    assert.equal(job.state,'done');
+    const trial=await post('restore',{id:job.id,digest:job.sha256});
+    assert.equal(trial.restored,job.id);
+    console.log('PASS prepared trial store');
+    return;
+  }
   if(process.argv[2]==='beta-apply'){
     phase='entity blocked';
     const fields={kind:'product',record:28};
@@ -127,7 +139,7 @@ async function run(browser) {
     await consent.check();
     const capture=async name=>form.screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-record-'+name+'.png'});
     await capture('plan');
-    await page.click('#bk-record-apply');
+    await require('./confirm160.cjs')(page,form,post);
     await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
     await capture('done');
     assert.equal((await post('entity_plan',fields)).state,'blocked');
@@ -159,7 +171,7 @@ async function run(browser) {
       await consent.check();
       await capture(kind+'-plan');
       phase=kind+' apply';
-      await page.click('#bk-record-apply');
+      await require('./confirm160.cjs')(page,form,post);
       await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
       await capture(kind+'-done');
       phase=kind+' undo';

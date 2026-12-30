@@ -2,6 +2,7 @@ const assert=require('node:assert/strict');
 module.exports=async ({page,post,form,fields,capture,url})=>{
   const safety=form.locator('.bx-safety');
   const id=await safety.locator('small').first().innerText();
+  assert.equal((await post('entity_result',{...fields,point:id})).state,'applied');
   const current=await post('status');
   assert.equal(current.copies.find(item=>item.id===id).profile,'full');
   assert.ok(current.holds[id]>Date.now()/1000+6*86400);
@@ -12,12 +13,13 @@ module.exports=async ({page,post,form,fields,capture,url})=>{
   await page.click('#bk-record-undo');
   assert.equal((await action).status(),200);
   await page.waitForSelector('#bk-record-result[data-state=undone]');
+  assert.equal((await post('entity_result',{...fields,point:id,reverse:1})).state,'undone');
   await capture(fields.kind+'-undo');
   assert.equal((await post('entity_plan',fields)).state,'ready');
   await page.click('#bk-record-plan');
   await page.waitForSelector('#bk-record-result[data-state=ready]');
   await form.locator('input[type=checkbox]').check();
-  await page.click('#bk-record-apply');
+  await require('./confirm160.cjs')(page,form,post);
   await page.waitForSelector('#bk-record-result[data-state=applied]',{timeout:90000});
   assert.notEqual(await safety.locator('small').first().innerText(),id);
   console.log('PASS protected full backup, denied deletion, undo, reapply',fields.kind);
