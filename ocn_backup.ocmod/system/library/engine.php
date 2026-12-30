@@ -800,6 +800,7 @@ final class Engine {
         $state['trash'] = array_values($this->recycled());
         $state['holds'] = $this->holds();
         $state['last_restore'] = $this->load('.last-restore.json');
+        $state['server_now'] = time();
         try {
             $state['usage'] = $this->usage($state['copies']);
             unset($state['usage']['samples']);

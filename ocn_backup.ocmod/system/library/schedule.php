@@ -30,6 +30,16 @@ final class Schedule {
             'enabled' => false, 'time' => '03:00', 'profile' => 'database', 'daily' => 7, 'weekly' => 4,
             'next' => null, 'last' => null, 'kept' => 0, 'removed' => 0, 'alerts' => []
         ];
+        // Preserve the last successful rehearsal across a later failure or a worker crash.
+        // Also carry forward successful results written by older versions.
+        foreach ([$data['probe'] ?? null, ...array_values($data['probes'] ?? [])] as $trial) {
+            if (($trial['state'] ?? '') !== 'passed') continue;
+            $profile = $trial['profile'] ?? $data['profile'];
+            if (in_array($profile, ['full','database'], true)
+                && ($trial['at'] ?? 0) > ($data['last_passed'][$profile]['at'] ?? 0)) {
+                $data['last_passed'][$profile] = $trial;
+            }
+        }
         return $data + ['chain_span'=>1,'probe_days'=>0, 'probe'=>null, 'rules'=>[], 'heartbeat'=>null,
             'report'=>false, 'report_at'=>null, 'report_count'=>0, 'stats'=>[]];
     }
@@ -302,6 +312,7 @@ final class Schedule {
                         $data['probe']['duration_ms'] = intdiv(hrtime(true) - $trialAt, 1000000);
                         $data['stats'][$index]['restore_ms'] = $data['probe']['duration_ms'];
                         $data['probes'][$profile] = $data['probe'];
+                        if ($data['probe']['state'] === 'passed') $data['last_passed'][$profile] = $data['probe'];
                         $this->save($data);
                     }
                     if ($data['probe']['state'] !== 'passed') return;

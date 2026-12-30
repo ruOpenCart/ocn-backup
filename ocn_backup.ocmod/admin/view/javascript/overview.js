@@ -59,24 +59,105 @@
     }
     document.addEventListener('bk-summary',({detail:s})=>{
       const host=el('summary'), c=s.copies, sched=s.schedule||{}, usage=s.usage;
-      const latest=c[0], full=c.find(item=>item.profile==='full' && item.consistency==='frozen');
-      const verified=[sched.probe,...Object.values(sched.probes||{}),s.last_restore].filter(p=>p?.state==='passed' && c.some(item=>item.id===p.id && p.sha256 && p.sha256===item.sha256)).sort((a,b)=>b.at-a.at)[0];
-      const tested=c.find(item=>item.id===verified?.id);
+      const now=s.server_now;
+      const age=point=>now-Math.floor(Date.parse(point?.completed)/1000);
+      const elapsed=seconds=>{
+        if (!Number.isFinite(seconds)||seconds<0) return tr('Проверьте дату','Check date');
+        const min=Math.floor(seconds/60), h=Math.floor(min/60), d=Math.floor(h/24);
+        if (d) return d+tr(' дн. ','d ')+h%24+tr(' ч','h');
+        if (h) return h+tr(' ч ','h ')+min%60+tr(' мин','m');
+        return (min||'< 1')+tr(' мин',' min');
+      };
+      const points=new Map(c.map(p=>[p.id,p]));
+      const complete=point=>point.profile==='full' && point.consistency==='frozen' && point.structure && point.data && point.files>0;
+      const latest=c[0], full=c.find(complete);
+      const attempts=[sched.probe,...Object.values(sched.probes||{})].filter(Boolean);
+      const passed=[...attempts,...Object.values(sched.last_passed||{}),s.last_restore]
+        .filter(p=>p?.state==='passed' && p.at>0).sort((a,b)=>b.at-a.at);
+      const success=passed[0];
+      const matches=p=>p && p.at<=now && p.sha256 && points.get(p.id)?.sha256===p.sha256;
+      const fullTrial=full && passed.find(p=>p.id===full.id && matches(p));
       const cron=sched.cron_state || (sched.enabled?'waiting':'off');
-      const issues=sched.alerts?.length || sched.probe?.state==='failed' || s.job?.state==='failed' || cron==='late' || !usage || usage.free<16777216;
+      const risks=new Map();
+      const risk=(id,message)=>risks.set(id,message);
+      if (!latest) risk('empty',tr('Копий нет. Создайте полную копию магазина.','No backups. Create a full store backup.'));
+      else if (!full) risk('partial',tr('Нет полного снимка с базой и файлами. Выберите «Весь магазин».','No complete backup of the database and files. Select Full store.'));
+      if (latest && (!Number.isFinite(age(latest)) || age(latest)<0 || success?.at>now))
+        risk('clock',tr('Проверьте время на сервере и даты снимков.','Check server time and backup dates.'));
+      if (full) {
+        if (age(full)>=86400) risk('stale',tr('Полной копии уже сутки или больше. Создайте новую.','The full backup is at least 24 hours old. Create a new one.'));
+        if (!fullTrial) risk('untested',tr('Последняя полная копия ещё не прошла пробное восстановление.','The latest full backup has no confirmed trial restore.'));
+        const seen=new Set();
+        for (let p=full;p.parent;p=points.get(p.parent)) {
+          if (seen.has(p.id)||!points.has(p.parent)) {
+            risk('chain',tr('Цепочка неполна. Проверьте исходные копии.','Incomplete chain. Check the base backups.'));
+            break;
+          }
+          seen.add(p.id);
+        }
+      }
+      if (success && !matches(success)) risk('missing',tr('Проверенный снимок недоступен или его контрольная сумма изменилась.','The tested backup is unavailable or its digest changed.'));
+      for (const p of attempts) {
+        if (p.state==='failed') risk('failed-'+p.profile,(t[p.profile]||t.rh_trial)+' · '+utc(p.at)+' · '+(t['probe_error_'+p.reason]||t.alert_probe));
+        if (p.state==='running') risk('running',tr('Репетиция ещё не завершена.','Rehearsal is still running.'));
+      }
+      if (s.job?.state==='failed') risk('job',t.alert_failed);
+      if (cron==='late') risk('late',tr('Планировщик опаздывает. Проверьте системный cron.','Scheduler overdue. Check system cron.'));
+      for (const a of sched.alerts||[]) {
+        if (a.code==='probe' && attempts.some(p=>p.state==='failed')) continue;
+        if (!risks.has(a.code)) risk(a.code,t['alert_'+a.code]||tr('Проверьте уведомления расписания.','Review schedule alerts.'));
+      }
+      if (!usage || usage.free<16777216) risk('disk',tr('Проверьте доступ и свободное место в хранилище.','Check storage access and free space.'));
+      else if (usage.days!=null && usage.days<=7) risk('space',tr('По прогнозу диск заполнится в течение недели.','The disk may fill up within a week.'));
+      const center=make('div',null,'bk-readiness');
+      center.id='bk-readiness';
+      const flag=risks.size?'bad':'pass';
+      center.dataset.state=flag;
       const hero=make('section',null,'bk-hero');
-      const flag=issues?'bad':!full?'warn':verified && tested===full?'pass':'warn';
-      const headline=issues?tr('Требуется проверка','Needs attention'):!latest?tr('Создайте первую копию','Create your first backup'):
-        !full?tr('Нет полной копии магазина','No full store backup'):tested===full?tr('Полная копия прошла восстановление','Full backup passed trial restore'):tr('Проверьте восстановление полной копии','Test the full backup');
       const title=make('div');
-      title.append(make('h2',headline),make('p',issues?tr('Проверьте журнал, место на диске и расписание.','Check the log, disk space and schedule.'):
-        tr('Пробный импорт не подтверждает запуск витрины. Проверяйте её на отдельном стенде.','A trial import does not confirm storefront startup. Test it on an isolated host.')));
+      title.append(make('h2',tr('Центр готовности','Recovery readiness')),
+        make('p',(risks.size?tr('Требуется проверка','Needs attention'):tr('Полная копия прошла восстановление','Full backup passed trial restore'))+' · '+utc(now)));
       const shortcuts=make('div',null,'bk-shortcuts');
+      shortcuts.append(button(tr('Обновить','Refresh'),async event=>{
+        const btn=event.currentTarget;
+        btn.disabled=true;
+        try { await refresh(); } catch(e) { error(e.message); } finally { btn.disabled=false; }
+      }));
       for(const key of ['create','copies','schedule','log']) {
-        if (key==='schedule' && !s.schedule) continue;
+        if (!el('tab-'+key) || (key==='schedule' && !s.schedule)) continue;
         shortcuts.append(button(t['tab_'+key],()=>el('tab-'+key).click(),key==='create'?'primary':'outline-secondary'));
       }
-      hero.append(make('i',null,'bk-signal '+flag+' fa-solid fa-'+(flag==='pass'?'shield-halved':flag==='bad'?'triangle-exclamation':'shield')),title,shortcuts);
+      hero.append(make('i',null,'bk-signal '+flag+' fa-solid fa-'+(flag==='pass'?'shield-halved':'triangle-exclamation')),title,shortcuts);
+      const cards=make('div',null,'bk-metrics');
+      const card=(label,value,...lines)=>{
+        const box=make('section');
+        box.append(make('h3',label),make('strong',value));
+        for (const line of lines) if (line) box.append(make('small',line));
+        cards.append(box);
+      };
+      const describe=p=>p && (t[p.profile]||p.profile)+' · '+p.id.slice(0,8);
+      card(tr('Возраст последней копии','Latest backup age'),latest?elapsed(age(latest)):'—',describe(latest),utc(latest?.completed));
+      card(tr('Возраст полной копии','Full backup age'),full?elapsed(age(full)):'—',
+        full && (fullTrial?tr('Восстановлена','Restored'):tr('Нет подтверждения','Unconfirmed'))+' · '+full.id.slice(0,8),utc(full?.completed));
+      const test=points.get(success?.id);
+      const duration=success?.duration_ms;
+      card(tr('Последняя успешная репетиция','Last successful trial'),success?elapsed(now-success.at):'—',
+        success && (t[success.profile||test?.profile]||t.rh_trial)+' · '+success.id.slice(0,8)+' · '+utc(success.at),
+        success && [success.tables && success.tables+tr(' табл.',' tables'),success.files && success.files+tr(' файл.',' files'),
+          Number.isFinite(duration) && (duration/1000).toLocaleString(ru?'ru-RU':'en-GB',{maximumFractionDigits:2})+' '+t.probe_sec].filter(Boolean).join(' · '),
+        success && (t['probe_site_'+success.storefront]||tr('Запуск витрины не подтверждён','Storefront startup unconfirmed')));
+      center.append(hero,cards);
+      if (risks.size) {
+        const panel=make('section',null,'bk-risk');
+        const list=make('ul');
+        for (const [code,message] of risks) {
+          const line=make('li',message);
+          line.dataset.risk=code;
+          list.append(line);
+        }
+        panel.append(make('h3',tr('Причины риска','Risk factors')+' · '+risks.size),list);
+        center.append(panel);
+      }
       const grid=make('div',null,'bk-metrics');
       function metric(icon,heading,value,sub,extra) {
         const card=make('section');
@@ -87,8 +168,6 @@
         grid.append(card);
       }
       metric('box-archive',tr('Локальные копии','Local backups'),String(c.length),usage?size(usage.bytes):'—');
-      metric('clock-rotate-left',tr('Последняя копия','Latest backup'),latest?t[latest.profile]:'—',utc(latest?.completed));
-      metric('circle-check',tr('Последнее восстановление','Last successful restore'),tested?t[tested.profile]:tr('Нет подтверждения','Unconfirmed'),utc(verified?.at));
       const bar=make('progress');
       bar.max=usage?.total||1;
       bar.value=usage?usage.total-usage.free:0;
@@ -105,12 +184,12 @@
           'Based on local backup growth over up to 30 days. Retention is unchanged.');
       metric('hourglass-half',tr('До заполнения диска','Time to disk full'),forecast,advice);
       if(low) grid.lastChild.classList.add('text-danger');
-      const independent=c.filter(point=>point.profile==='full' && !point.parent && point.consistency==='frozen');
+      const independent=c.filter(point=>complete(point) && !point.parent);
       metric('shield-halved',tr('Независимые полные копии','Standalone full backups'),String(independent.length),
         independent.length?utc(independent[0].completed):tr('Создайте полную копию без привязки','Create a full backup without a base'));
       metric('link',tr('Зависимые копии','Dependent backups'),String(c.filter(point=>point.parent).length),
         tr('Проверяйте цепочку перед восстановлением','Check the chain before restoring'));
-      host.replaceChildren(hero,grid);
+      host.replaceChildren(center,grid);
       const fleet=make('section');
       const names={passed:tr('Запуск проверен','Startup passed'),failed:tr('Ошибка','Failed'),
         running:tr('Запуск начат','Startup started'),unknown:tr('Запуск не проверен','Startup unverified'),

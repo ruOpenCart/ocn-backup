@@ -437,7 +437,13 @@
 #bk-xfer-list label:hover {background:var(--tint)}
 #bk-xfer-save {margin-top:8px}
 #bk-page-overview { display:grid; gap:16px; }
-#bk-summary { display:grid; gap:14px; }
+#bk-summary, .bk-readiness { display:grid; gap:14px; min-width:0; }
+.bk-readiness .bk-hero h2 { margin-bottom:4px !important; }
+.bk-readiness .bk-metrics section { gap:5px; }
+.bk-readiness .bk-metrics strong { font-size:23px; color:var(--accent); }
+#bk-summary .bk-risk { border-left:4px solid var(--bs-warning,#e5a300); }
+.bk-risk ul { margin:6px 0 0; padding-left:20px; }
+.bk-risk li + li { margin-top:5px; }
 #bk-summary section, #bk-charts, #bk-emergency, #bk-trash, #bk-rules, #bk-destinations {
   border:1px solid var(--line); background:var(--paper); border-radius:14px; padding:18px; overflow-wrap:anywhere; min-width:0;
 }

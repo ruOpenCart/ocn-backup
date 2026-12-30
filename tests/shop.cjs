@@ -17,7 +17,7 @@ async function run(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:1024},locale:'en-GB'});
   page.setDefaultTimeout(30000);
   const request = page.request;
-  if (process.env.ACCEPT_CASE && !['sftp160','s3160','chain160','file160','extra','fields','beta-apply'].includes(process.argv[2])) {
+  if (process.env.ACCEPT_CASE && !['ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply'].includes(process.argv[2])) {
     phase = 'storefront';
     const home = await request.get('http://shop/');
     assert.equal(home.status(),200);
@@ -36,7 +36,7 @@ async function run(browser) {
     console.log('PASS package uninstall');
     return;
   }
-  const report = ['sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  const report = ['ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
   if (!report) {
   phase = 'upload';
   const upload = await request.post(url('marketplace/installer.upload'), {multipart:{
@@ -103,6 +103,14 @@ async function run(browser) {
     const trial=await post('restore',{id:job.id,digest:job.sha256});
     assert.equal(trial.restored,job.id);
     console.log('PASS prepared trial store');
+    return;
+  }
+  if(process.argv[2]==='ready160'){
+    phase='readiness';
+    await require('./ready160.cjs')(page,post,openTab,process.argv[3]).catch(e=>{
+      console.log(e.stack?.match(/ready160[.]cjs:[0-9]+/)?.[0],e.name);throw e;
+    });
+    assert.deepEqual(errors,[]);
     return;
   }
   if(process.argv[2]==='sftp160'){
