@@ -6,7 +6,10 @@ namespace OcnBackup;
 use mysqli;
 use RuntimeException;
 
+require_once __DIR__ . '/sql_ranges.php';
+
 final class Snapshot {
+    private ?SqlRanges $ranges = null;
     public const BLOCK = 8388608;
     private \HashContext $hash;
     private \HashContext $block;
@@ -105,7 +108,11 @@ final class Snapshot {
         if ($this->position + $length >= self::BLOCK && disk_free_space($this->vault) < $length + self::BLOCK) {
             throw new RuntimeException('disk');
         }
-        $this->ensure(fwrite($stream, $sql) === $length);
+        if ($this->ranges) {
+            $this->ranges->append($sql);
+        } else {
+            $this->ensure(fwrite($stream, $sql) === $length);
+        }
         hash_update($this->hash, $sql);
         for ($offset = 0; $offset < $length; $offset += $take) {
             $take = min($length - $offset, self::BLOCK - $this->position);
@@ -129,12 +136,17 @@ final class Snapshot {
             'analysis' => 'none', 'gzip' => false];
         $this->ensure(($job['structure'] || $job['data']) && in_array($job['analysis'], ['none', 'json', 'csv'], true));
         $this->ensure($job['data'] || $job['analysis'] === 'none');
-        if (isset($job['file_manifest']) && is_dir($stage)) {
+        $resume = !empty($job['background']) ? ($job['resume_sql'] ?? 0) : 0;
+        if ((isset($job['file_manifest']) || $resume > 0) && is_dir($stage)) {
             $this->ensure(realpath($stage) === $stage && !(fileperms($stage) & 0077));
         } else {
             $this->ensure(mkdir($stage, 0700));
         }
-        $sql = fopen("$stage/data.sql", 'xb');
+        $path = "$stage/data.sql";
+        $existing = $resume > 0 && file_exists($path);
+        $this->ensure(!$existing || self::regularFile($path));
+        $sql = fopen($path, $existing ? 'r+b' : 'x+b');
+        $this->ranges = !empty($job['background']) ? new SqlRanges($sql, $resume) : null;
         $analysis = $job['analysis'];
         $export = $analysis === 'none' ? null : fopen("$stage/analysis.$analysis", 'xb');
         $extras = [];
@@ -177,7 +189,9 @@ final class Snapshot {
                 $this->ensure($db->commit());
                 $active = false;
             }
+            $this->ranges?->finish();
             $this->ensure(fsync($sql));
+            clearstatcache(true, $path);
             if ($export) {
                 $this->ensure(fsync($export));
             }
@@ -191,6 +205,7 @@ final class Snapshot {
                 fclose($schema);
             }
             fclose($sql);
+            $this->ranges = null;
             if ($export) {
                 fclose($export);
             }
@@ -405,7 +420,9 @@ final class Snapshot {
                     $this->ensure(strlen($statement) + 1 < $packet);
                     $this->write($sql, $statement);
                     $count++;
-                    if ($count % 4096 === 0) {
+                    if ($this->ranges?->boundary($count)) {
+                        $this->ranges->checkpoint($progress, count($tables), $count);
+                    } elseif (!$this->ranges && $count % 4096 === 0) {
                         $progress(count($tables), ftell($sql));
                     }
                 }
@@ -416,7 +433,11 @@ final class Snapshot {
             if ($sort !== '') {
                 $tables[$name]['rows_sha256'] = hash_final($digest);
             }
-            $progress(count($tables), ftell($sql));
+            if ($this->ranges) {
+                $this->ranges->checkpoint($progress, count($tables), 0);
+            } else {
+                $progress(count($tables), ftell($sql));
+            }
         }
         if ($job['analysis'] === 'json') {
             $this->ensure(fwrite($export, ']') === 1);

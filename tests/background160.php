@@ -14,6 +14,8 @@ putenv('OCN_DB_PASSWORD='.getenv('TEST_PASSWORD'));
 $source = new mysqli('db','root',getenv('TEST_PASSWORD'),'opencart');
 $source->query("CREATE TABLE oc_background (id INT PRIMARY KEY, payload MEDIUMBLOB) ENGINE=InnoDB");
 for ($i=0;$i<12;$i++) $source->query("INSERT INTO oc_background VALUES ($i,REPEAT(0x0041FF,300000))");
+require '/opt/ranges.php';
+seedRanges($source);
 function runCli(array $args, int $expected=0, string $stop=''): array {
     $cmd = [PHP_BINARY];
     if ($stop) {
@@ -24,7 +26,7 @@ function runCli(array $args, int $expected=0, string $stop=''): array {
     $p=proc_open([...$cmd,...$args], [1=>['pipe','w'],2=>['pipe','w']],$pipes);
     if ($stop) {
         try {
-            for ($i=0;$i<3000;$i++) {
+            for ($i=0;$i<9000;$i++) {
                 if (file_exists('/tmp/stopped')) {
                     unlink('/tmp/stopped');
                     $now=runCli(['progress','opencart','oc_']);
@@ -59,6 +61,7 @@ foreach (['database','full'] as $profile) {
     runCli(['step','opencart','oc_',$id,'0'],1);
     runCli(['worker','opencart','wrong_'],1);
     foreach ($profile==='full' ? ['files','sql','verify','publish'] : ['verify'] as $phase) {
+        if ($profile==='full' && $phase==='verify') rangeFaults($source,$worker,$id);
         $at=runCli([...$worker,$id],0,$phase);
         $now=runCli($progress);
         check(!$now['worker_active'] && $now['id']===$id && $now['cursor']===$at['cursor']
@@ -89,13 +92,16 @@ putenv('OCN_DB_USER=trial');
 putenv('OCN_DB_PASSWORD='.getenv('OCN_RESTORE_PASSWORD'));
 runCli(['restore','probe',$id,$done['sha256']]);
 require '/opt/audit.php';
-$rows=0;
+check($done['sql_progress']['confirmed_bytes']===$meta['bytes'] && $done['sql_progress']['reused_bytes']>0,'confirmed');
+echo json_encode($done['sql_progress']),PHP_EOL;
+$rows=compareRanges($source,$db);
 foreach ([$source,$db] as $conn) {
     $conn->set_charset('utf8mb4');
     $conn->query("SET time_zone='+00:00'");
     check($conn->query("SHOW TABLES LIKE 'oc_%'")->num_rows===count($meta['tables']),'coverage');
 }
 foreach ($meta['tables'] as $name=>$table) {
+    if ($name==='oc_a_ranges') continue;
     $a=$source->query("SELECT * FROM `$name`")->fetch_all();
     $b=$db->query("SELECT * FROM `$name`")->fetch_all();
     sort($a);
@@ -103,4 +109,5 @@ foreach ($meta['tables'] as $name=>$table) {
     check($a===$b,"Rows $name");
     $rows+=count($a);
 }
+check($done['sql_progress']['rows']===$rows,'row progress');
 echo "PASS equal rows $rows\n";

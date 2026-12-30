@@ -20,7 +20,7 @@
 
 ## Протокол проверки от 4f40996
 
-Проверенный кандидат `tests/screens/1.6.0-alpha.1/ocn_backup.ocmod.zip`. SHA-256 `b41e6ca1a7a9c702e14cd9c84c550f1bc4f90b4cc113640ff41dd832a72fdaf6`. Сборка из ocn/backup командой `php build.php --candidate` с расширением zip. Проверки синтаксиса PHP и JS, Check-Module и Kit 0.2.0 прошли.
+Кандидат второго этапа на коммите bec37a4. Путь `tests/screens/1.6.0-alpha.1/ocn_backup.ocmod.zip` используется повторно при сборке [третьего этапа](RANGES160.md). SHA-256 `b41e6ca1a7a9c702e14cd9c84c550f1bc4f90b4cc113640ff41dd832a72fdaf6`. Сборка из ocn/backup командой `php build.php --candidate` с расширением zip. Проверки синтаксиса PHP и JS, Check-Module и Kit 0.2.0 прошли.
 
 Из корня на подготовленных локальных образах и оснастке stock.tar:
 

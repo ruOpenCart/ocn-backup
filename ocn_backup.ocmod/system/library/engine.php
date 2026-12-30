@@ -292,7 +292,7 @@ final class Engine {
         });
     }
 
-    private function clearStage(string $id, bool $retainObjects = false): void {
+    private function clearStage(string $id, bool $retainObjects = false, bool $retainSql = false): void {
         $stage = "$this->vault/.$id";
         clearstatcache(true);
         $this->requireTrue(!is_link($stage));
@@ -302,13 +302,14 @@ final class Engine {
                 $this->files()->remove($id);
             }
             foreach (['data.sql', 'manifest.json', 'files.ndjson', 'data.sql.gz', 'analysis.csv', 'analysis.json'] as $file) {
+                if ($retainSql && $file === 'data.sql') continue;
                 $path = "$stage/$file";
                 $this->requireTrue(!is_link($path));
                 if (file_exists($path)) {
                     $this->requireTrue(Snapshot::regularFile($path) && unlink($path));
                 }
             }
-            if (!$retainObjects) $this->requireTrue(rmdir($stage));
+            if (!$retainObjects && !$retainSql) $this->requireTrue(rmdir($stage));
         }
     }
 
@@ -376,10 +377,18 @@ final class Engine {
             try {
                 if ($cursor === 0) {
                     // After an interrupted transaction no row cursor is trustworthy.
-                    $this->clearStage($id, !empty($job['groups']) && $job['state'] === 'running');
+                    $restart = $job['state'] === 'running';
+                    $resume = $background && $restart ? ($job['sql_progress']['confirmed_bytes'] ?? $job['resume_sql'] ?? 0) : 0;
+                    $this->clearStage($id, !empty($job['groups']) && $restart, $resume > 0);
+                    unset($job['sql_progress']);
+                    if ($resume > 0) $job['resume_sql'] = $resume;
                     unset($job['files_processed'], $job['reused_bytes'], $job['file_progress']);
                     $job['state'] = 'running';
-                    $progress = function (int $processed, int $bytes) use (&$job) {
+                    $progress = function (int $processed, int $bytes, ?array $range = null) use (&$job) {
+                        if ($range !== null) {
+                            $job['sql_progress'] = $range;
+                            unset($job['resume_sql']);
+                        }
                         $this->requireTrue(disk_free_space($this->vault) > self::RESERVE, 'disk');
                         $job['processed'] = $processed;
                         $job['bytes'] = $bytes;

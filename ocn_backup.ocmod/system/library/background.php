@@ -36,7 +36,7 @@ trait Background {
 
     private function summaryOfJob(array $job): array {
         $fields = ['id','state','profile','cursor','processed','total','bytes','verified','files_total',
-            'files_processed','reused_bytes','heartbeat','error'];
+            'files_processed','reused_bytes','sql_progress','heartbeat','error'];
         if ($job['state'] === 'done') {
             $fields[] = 'sha256';
         }
