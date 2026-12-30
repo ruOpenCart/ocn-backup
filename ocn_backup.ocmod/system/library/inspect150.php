@@ -44,7 +44,7 @@ trait Inspect150 {
         return compact('items','counts','matched','page','differentScope');
     }
 
-    public function openItem(array $point, string $key, bool $privileged): array {
+    public function openItem(array $point, string $key, bool $privileged, bool $describe = false): array {
         self::check((bool)preg_match('/^[a-f0-9]{64}$/D',$key));
         $this->verify($point['id'],$point['files'],false);
         foreach ($this->indexed($point) as $path=>$entry) {
@@ -67,6 +67,10 @@ trait Inspect150 {
                     && hash_equals($entry['sha256'],hash_final($hash)));
             }
             self::check(rewind($handle));
+            if ($describe) {
+                self::check($this->group($path)===$entry['group']);
+                return [$handle,$path,['bytes'=>$entry['bytes'],'sha256'=>$entry['sha256']]];
+            }
             return [$handle,rawurlencode(basename($path))];
         }
         throw new \RuntimeException('files');

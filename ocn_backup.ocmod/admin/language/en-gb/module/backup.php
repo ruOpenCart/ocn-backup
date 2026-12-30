@@ -195,6 +195,7 @@ $_['backup_ui'] = json_encode([
     'rh_window' => 'Undo',
     'rh_all' => 'All results',
     'rh_any' => 'All operations',
+    'rh_file' => 'File',
     'rh_product' => 'Product',
     'rh_category' => 'Category',
     'rh_customer' => 'Customer',

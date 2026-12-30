@@ -197,6 +197,66 @@ final class Backup extends \Opencart\System\Engine\Controller {
         return $this->user->hasPermission('modify', self::PERMISSION . $right);
     }
 
+    private function fileEnabled(): bool {
+        return PHP_OS_FAMILY==='Linux' && $this->allowed('create') && $this->allowed('download')
+            && $this->allowed('restore') && $this->allowed('delete') && $this->user->hasPermission('modify',self::ROUTE)
+            && $this->config->get('config_maintenance') && class_exists(\OcnBackup\Writers::class,false)
+            && \OcnBackup\Writers::active((string)getenv('OCN_BACKUP_DIR'));
+    }
+
+    private function fileAction(\OcnBackup\Engine $engine, array $post, string $action): array {
+        $operator=$this->user->getId();
+        $slot=$action==='file_undo'?'ocn_backup_file_reverse':'ocn_backup_file';
+        if ($action==='file_resume' && empty($this->session->data[$slot])) $slot='ocn_backup_file_reverse';
+        $plan=$this->session->data[$slot]??[];
+        if ($action==='file_plan') {
+            $plan=['operator'=>$operator,'id'=>$post['id']??'','digest'=>$post['digest']??'','key'=>$post['key']??''];
+            $plan+=$engine->fileRestore($plan,$action,$this->mayInstall());
+        } else {
+            if (!$plan || $plan['operator']!==$operator || $plan['until']<=time()) throw new \RuntimeException('expired');
+            if ($action!=='file_resume') {
+                $states=match ($action) {
+                    'file_prepare'=>['changed','missing'], 'file_check'=>['pending'],
+                    'file_apply'=>['ready'], 'file_undo'=>['applied']
+                };
+                if (!in_array($plan['state'],$states,true) || !hash_equals($plan['token'],$post['token']??'')
+                    || ($action!=='file_check' && (($post['tested']??'')!=='1'||($post['ocn_risk_ack']??'')!=='1'))) {
+                    throw new \RuntimeException('confirmation');
+                }
+            }
+            if ($action==='file_prepare') {
+                $plan['scope']=hash('sha256',serialize($plan));
+                $job=$engine->enqueueSafety($plan['scope']);
+                $plan['checkpoint']=['id'=>$job['id']];
+                $plan['state']='pending';
+                unset($this->session->data['ocn_backup_reverse'],$this->session->data['ocn_backup_file_reverse']);
+            } elseif ($action==='file_check') {
+                $job=$engine->safetyStatus($plan['checkpoint']['id'],$plan['scope']);
+                if ($job['state']==='failed') throw new \RuntimeException('copy');
+                if ($job['state']==='done') {
+                    $plan['checkpoint']['digest']=$job['sha256'];
+                    $plan=array_replace($plan,$engine->fileRestore($plan,$action,$this->mayInstall()));
+                }
+            } elseif ($action!=='file_resume') {
+                $plan=array_replace($plan,$engine->fileRestore($plan,$action,$this->mayInstall()));
+            }
+        }
+        if ($action!=='file_resume' && !($action==='file_check' && $plan['state']==='pending')) {
+            $plan['token']=bin2hex(random_bytes(32));
+            if ($plan['state']!=='applied') $plan['until']=time()+($plan['state']==='pending'?86400:300);
+            if ($plan['state']==='applied') {
+                unset($this->session->data[$slot]);
+                $slot='ocn_backup_file_reverse';
+            }
+            if (in_array($plan['state'],['same','undone'],true)) unset($this->session->data[$slot]);
+            else $this->session->data[$slot]=$plan;
+        }
+        $result=array_intersect_key($plan,array_flip(['state','id','path','token','until','backup']));
+        $result['before']=$plan['before']===null?null:array_intersect_key($plan['before'],['bytes'=>1,'sha256'=>1]);
+        $result['point']=$plan['checkpoint']['id']??null;
+        return $result;
+    }
+
     private function entityEnabled(): bool {
         return $this->trial() && $this->allowed('create') && $this->allowed('restore') && $this->allowed('download')
             && $this->user->hasPermission('modify', self::ROUTE)
@@ -244,7 +304,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             || ($post['tested'] ?? '') !== '1' || ($post['ocn_risk_ack'] ?? '') !== '1')) {
             throw new \RuntimeException('confirmation');
         }
-        if ($apply) unset($this->session->data['ocn_backup_entity'], $this->session->data['ocn_backup_reverse']);
+        if ($apply) unset($this->session->data['ocn_backup_file_reverse'],$this->session->data['ocn_backup_file'],$this->session->data['ocn_backup_entity'], $this->session->data['ocn_backup_reverse']);
         if ($action === 'entity_prepare') {
             if (!empty($plan['checkpoint'])) throw new \RuntimeException('phase');
             $job = \OcnBackup\Entity::prepare($type,$id,$operator,$plan['digest']);
@@ -380,6 +440,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'backup_ui' => json_decode($this->language->get('backup_ui'), true, 512, JSON_THROW_ON_ERROR),
             'csrf' => $this->session->data['ocn_backup_csrf'] ??= bin2hex(random_bytes(32)),
             'api' => $this->url->link(self::ROUTE . '.api', $token, true),
+            'file_enabled' => $this->fileEnabled(),
             'entity_enabled' => $this->entityEnabled(),
             'restore_enabled' => $this->trial(),
             'files_restore_enabled' => $this->trial() && getenv('OCN_RESTORE_DIR'),
@@ -583,6 +644,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'cloud_authorize', 'cloud_exchange', 'cloud_list', 'cloud_upload', 'cloud_resume',
             'cloud_download', 'cloud_configure' => 'cloud',
             'budget', 'schedule', 'acknowledge' => 'schedule',
+            'file_plan','file_prepare','file_check','file_apply','file_undo','file_resume' => $this->fileEnabled()?'restore':null,
             'restore_history' => 'restore',
             'entity_undo' => $this->entityEnabled() && getenv('OCN_ENTITY_UNDO') === '1' ? 'delete' : null,
             'entity_plan', 'entity_prepare', 'entity_check', 'entity_result', 'entity_apply' => $this->entityEnabled() ? 'restore' : null,
@@ -635,10 +697,18 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 $restore ? getenv('OCN_RESTORE_USER') : DB_USERNAME,
                 $restore ? getenv('OCN_RESTORE_PASSWORD') : DB_PASSWORD,
                 $restore ? getenv('OCN_RESTORE_DATABASE') : DB_DATABASE, DB_PREFIX);
+            if (str_starts_with($action,'file_')) {
+                $this->response->setOutput(json_encode($this->fileAction($engine,$post,$action),JSON_THROW_ON_ERROR));
+                return;
+            }
             if ($action === 'restore_history') {
                 $reverse = $this->session->data['ocn_backup_reverse'] ?? [];
                 if (($reverse['operator'] ?? null) !== $this->user->getId() || !$this->allowed('delete')
                     || !$this->entityEnabled() || getenv('OCN_ENTITY_UNDO') !== '1') $reverse = [];
+                $file=$this->session->data['ocn_backup_file_reverse']??[];
+                if (($file['state']??'')==='applied' && $file['operator']===$this->user->getId() && $this->fileEnabled()) {
+                    $reverse=['receipt'=>['checkpoint'=>$file['checkpoint']],'until'=>$file['until']];
+                }
                 $this->response->addHeader('Cache-Control: private, no-store');
                 $this->response->setOutput(json_encode(\OcnBackup\RestoreHistory::report((string)getenv('OCN_BACKUP_DIR'),
                     $reverse['receipt']['checkpoint']['id'] ?? null,$reverse['until'] ?? null),JSON_THROW_ON_ERROR));
@@ -696,7 +766,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'preview' => $engine->preview($profile, $selection, $post),
                 'start' => $engine->start($profile, $selection, $post),
                 'transfer_items' => $engine->transferItems($id, $post['digest'] ?? '', $post['kind'] ?? '', trim($post['search'] ?? '')),
-                'browse' => $engine->inspectFiles($post),
+                'browse' => $engine->inspectFiles($post,false,$this->fileEnabled(),$this->mayInstall()),
                 'storage_test' => $engine->storageTest(),
                 'compare' => $engine->compare($post['base'] ?? '', $id, $post['base_digest'] ?? '', $post['digest'] ?? ''),
                 'chain' => $engine->chain((string)($post['id'] ?? '')),

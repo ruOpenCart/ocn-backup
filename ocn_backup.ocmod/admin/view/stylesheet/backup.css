@@ -471,6 +471,17 @@
 #bk-tools label { min-width:0; margin:0; display:grid; gap:4px; font-size:13px; color:var(--muted) }
 #bk-tools input, #bk-tools select { min-width:0; width:100%; text-overflow:ellipsis }
 #bk-tools .bx-file { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:15px; border-bottom:1px solid var(--line); padding:10px 2px; overflow-wrap:anywhere }
+#bk-tools .bx-file-plan { border-inline-start:4px solid var(--accent); scroll-margin-top:70px }
+#bk-tools .bx-file-plan[data-state=applied], #bk-tools .bx-file-plan[data-state=undone] { border-inline-start-color:var(--bs-success) }
+#bk-tools .bx-file-plan h3 { margin:0; font-size:16px; font-weight:600; color:inherit }
+#bk-tools .bx-file-plan > b { display:block; margin-top:10px }
+#bk-tools .bx-file-plan p { margin:14px 0 10px }
+#bk-tools .bx-file-plan label { display:flex; gap:8px; align-items:flex-start; color:inherit }
+#bk-tools .bx-file-plan input { flex:0 0 16px; width:16px; height:16px; margin:1px 0 }
+#bk-file-submit { margin-top:14px }
+#bk-tools .bx-file-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:10px; margin:12px 0 }
+#bk-tools .bx-file-grid > div { background:var(--tint); border-radius:8px; padding:12px; min-width:0 }
+#bk-tools .bx-sha { font:12px/1.6 monospace; margin-top:6px; overflow-wrap:anywhere }
 #bk-tools .bx-file small { display:block; color:var(--muted); font-size:11px }
 #bk-tools .bx-list { max-height:400px; overflow:auto; margin:12px 0 }
 #bk-tools .bx-added { color:var(--bs-success-text-emphasis,#178052) }

@@ -195,6 +195,7 @@ $_['backup_ui'] = json_encode([
     'rh_window' => 'Откат',
     'rh_all' => 'Все результаты',
     'rh_any' => 'Все операции',
+    'rh_file' => 'Файл',
     'rh_product' => 'Товар',
     'rh_category' => 'Категория',
     'rh_customer' => 'Покупатель',

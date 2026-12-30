@@ -62,6 +62,89 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
   const search=label(filters,tr('Имя или путь','Name or path'),node('input'));
   search.type='search'; search.maxLength=100; search.placeholder='image/catalog/';
   const go=button(filters,tr('Найти','Search'),()=>browse(0),'primary');
+  const filePanel=add(finder,'div',undefined,'bx-plan bx-file-plan');
+  filePanel.id='bk-file-plan';
+  filePanel.setAttribute('aria-live','polite');
+  let fileBusy=false;
+  if(box.dataset.file==='1'){
+    button(controls,tr('Вернуться к операции с файлом','Resume file operation'),()=>{
+      finder.hidden=false;toggle.setAttribute('aria-expanded','true');
+      fileAction('file_resume');
+    },'outline-secondary').id='bk-file-resume';
+  }
+  async function fileAction(action,fields={}){
+    if(fileBusy)return;
+    fileBusy=true;
+    filePanel.dataset.state='checking';
+    filePanel.textContent=tr('Проверяем копию и файл…','Checking snapshot and file…');
+    try{
+      const d=await request(action,fields);
+      if(action==='file_resume' && get(d.id)){
+        point.value=d.id;
+        fillBase();base.value='';sync();
+        search.value='';await browse(0);
+      }
+      filePanel.replaceChildren();
+      const states={
+        changed:tr('Файл отличается','File differs'),
+        missing:tr('Файл отсутствует','File missing'),
+        same:tr('Файлы совпадают','Files match'),
+        pending:tr('Страховочная копия в очереди','Safety backup queued'),
+        ready:tr('Копия проверена','Safety backup verified'),
+        applied:tr('Файл восстановлен','File restored'),
+        undone:tr('Восстановление отменено','Restore undone')
+      };
+      const heading=add(filePanel,'div',undefined,'bx-row');
+      add(heading,'h3',states[d.state]);
+      add(heading,'span','SHA-256','badge bg-secondary');
+      add(filePanel,'b',d.path);
+      add(filePanel,'small',tr('Снимок','Snapshot')+' · '+d.id.slice(0,12));
+      const grid=add(filePanel,'div',undefined,'bx-file-grid');
+      const done=d.state==='applied'||d.state==='undone';
+      const sides=d.state==='undone'?[d.backup,d.before]:[d.before,d.backup];
+      sides.forEach((entry,i)=>{
+        const cell=add(grid,'div');
+        const title=done?[tr('Было','Before'),tr('Стало','After')]:[tr('В магазине','Store'),tr('В копии','Snapshot')];
+        add(cell,'strong',title[i]+' · '+(entry?size(entry.bytes):tr('Нет файла','Missing')));
+        if(entry)add(cell,'div',entry.sha256,'bx-sha');
+      });
+      if(d.point)add(filePanel,'small',tr('Страховочная копия','Safety backup')+' · '+d.point);
+      const nextAction={changed:'file_prepare',missing:'file_prepare',pending:'file_check',ready:'file_apply',applied:'file_undo'}[d.state];
+      if(nextAction){
+        const undo=nextAction==='file_undo',check=nextAction==='file_check';
+        const text={
+          file_prepare:tr('Создать страховочную копию','Queue safety backup'),
+          file_check:tr('Проверить готовность','Check progress'),
+          file_apply:d.before?tr('Заменить файл','Replace file'):tr('Вернуть файл','Restore file'),
+          file_undo:tr('Откатить восстановление','Undo restore')
+        };
+        if(check)add(filePanel,'p',tr('Дождитесь завершения фонового задания и проверьте готовность. Файл пока не изменён.','Wait for the worker and check progress. The file is unchanged.'));
+        else {
+          const risk=undo?(d.before?tr('Откат вернёт прежний файл.','Undo restores the previous file.'):tr('Откат удалит возвращённый файл.','Undo deletes the restored file.')):
+            d.before?tr('Текущий файл будет заменён. Его изменения будут потеряны.','Replacement discards current changes.'):tr('В магазин будет добавлен файл из копии.','This adds a file from the snapshot.');
+          add(filePanel,'p',risk+' '+(undo?tr('Откат доступен 5 минут, пока файл не изменён.','Undo within 5 minutes if unchanged.'):tr('Проверьте путь и контрольные суммы.','Verify path and checksums.')),'text-warning-emphasis');
+        }
+        let agree;
+        if(!check){
+          const consent=add(filePanel,'label');
+          agree=add(consent,'input',undefined,'form-check-input');
+          agree.type='checkbox';
+          consent.append(tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию, остановил запись и понимаю последствия.','I tested on a test store, kept an independent backup, stopped writes and understand the risks.'));
+        }
+        const submit=button(filePanel,text[nextAction],()=>fileAction(nextAction,{token:d.token,...(check?{}:{tested:1,ocn_risk_ack:1})}),check?'primary':'danger');
+        submit.id='bk-file-submit';
+        if(agree){submit.disabled=true;agree.onchange=()=>submit.disabled=!agree.checked;}
+      }
+      filePanel.dataset.state=d.state;
+    }catch{
+      filePanel.dataset.state='error';
+      filePanel.textContent=action==='file_resume'?tr('Нет доступной операции в этой сессии.','No operation in this session.'):
+        tr('Не удалось подтвердить результат. Не повторяйте запись. Проверьте файл, права и целостность копии. Если работает фоновая задача, вернитесь к операции после её завершения.','Cannot confirm the result. Do not repeat the write. Check the file, permissions and snapshot. Resume after the worker finishes.');
+    }finally{
+      fileBusy=false;
+      filePanel.scrollIntoView({block:'nearest'});
+    }
+  }
   const stats=add(finder,'div',undefined,'bx-result');
   stats.setAttribute('role','status');
   const list=add(finder,'div',undefined,'bx-list');
@@ -87,14 +170,21 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
     }
     root.append(form);form.submit();form.remove();
   }
+  // Index reads share the vault lock. Coalesce superseded searches and
+  // wait for the previous read instead of racing the lock in this tab.
+  let reading=Promise.resolve();
   async function browse(n){
     const ticket=++serial, current=get(point.value), before=get(base.value);
     list.replaceChildren();pager.hidden=true;
     if(!current) return;
     go.disabled=true;stats.textContent=tr('Чтение индекса…','Reading index…');
     try{
-      const data=await request('browse',{id:current.id,digest:current.sha256,page:n,query:search.value.trim(),
-        base:before?.id||'',base_digest:before?.sha256||''});
+      const result=reading.then(()=>ticket===serial?request('browse',{
+        id:current.id,digest:current.sha256,page:n,query:search.value.trim(),
+        base:before?.id||'',base_digest:before?.sha256||''
+      }):null);
+      reading=result.catch(()=>{});
+      const data=await result;
       if(ticket!==serial)return;
       page=n;
       stats.replaceChildren();
@@ -113,7 +203,13 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
         add(line,'span',size(row.bytes));
         const allowed=box.dataset.restore==='1'||!['configs','documents','logs'].includes(row.group);
         if(allowed) {
-          const b=button(line,tr('Скачать','Download'),()=>download((row.state==='removed'||row.fromBase)?before:current,row.key));
+          const source=row.fromBase?before:current;
+          const actions=add(line,'div',undefined,'bx-row');
+          const b=button(actions,tr('Скачать','Download'),()=>download(source,row.key));
+          if(row.restorable){
+            const compare=button(actions,tr('Сравнить с магазином','Compare with store'),()=>fileAction('file_plan',{id:source.id,digest:source.sha256,key:row.key}));
+            compare.classList.add('bx-compare-file');
+          }
           b.setAttribute('aria-label',b.textContent+' '+row.path);
         }else add(line,'small',tr('Нужно право восстановления','Restore permission required'));
       }
@@ -124,7 +220,7 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
     finally{if(ticket===serial)go.disabled=false;}
   }
   function open(id){
-    if(id)search.value='';
+    if(id){search.value='';filePanel.replaceChildren();}
     finder.hidden=!id&&!finder.hidden;
     toggle.setAttribute('aria-expanded',String(!finder.hidden));
     if(finder.hidden){++serial;return;}
@@ -133,8 +229,8 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
     search.focus({preventScroll:true});
     box.scrollIntoView({block:'start'});
   }
-  point.onchange=()=>{fillBase();browse(0);};
-  base.onchange=()=>browse(0);
+  point.onchange=()=>{filePanel.replaceChildren();fillBase();browse(0);};
+  base.onchange=()=>{filePanel.replaceChildren();browse(0);};
   search.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();browse(0);}};
   function shortcut(actions,p){
     button(actions,tr('Открыть файлы','Browse files'),()=>open(p.id));

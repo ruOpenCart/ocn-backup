@@ -18,9 +18,10 @@ require_once __DIR__ . '/backup_alert.php';
 
 require_once __DIR__ . '/background.php';
 require_once __DIR__ . '/restore_history.php';
+require_once __DIR__ . '/file_restore.php';
 
 final class Engine {
-    use Background;
+    use Background, FileRestore;
     use Retention;
     use Recycle;
     use Probe;
@@ -570,10 +571,10 @@ final class Engine {
         });
     }
 
-    public function inspectFiles(array $input, bool $download = false, bool $privileged = false): array {
+    public function inspectFiles(array $input, bool $download = false, bool $privileged = false, bool $code = false): array {
         $id = $input['id'] ?? '';
         $this->validateId($id);
-        return $this->action($id, $download ? 'download' : 'inspect', function () use ($input, $id, $download, $privileged) {
+        return $this->action($id, $download ? 'download' : 'inspect', function () use ($input, $id, $download, $privileged, $code) {
             $read = function (string $key, string $digest): array {
                 $this->validateId($key);
                 $meta = $this->metadata($key);
@@ -586,7 +587,16 @@ final class Engine {
             $before = empty($input['base']) ? null : $read($input['base'],$input['base_digest'] ?? '');
             $page = filter_var($input['page'] ?? 0,FILTER_VALIDATE_INT);
             $this->requireTrue($page!==false);
-            return $this->files()->browse($point,$before,trim($input['query'] ?? ''),$page);
+            $listing=$this->files()->browse($point,$before,trim($input['query'] ?? ''),$page);
+            if ($privileged) foreach ($listing['items'] as &$item) {
+                try {
+                    $this->fileTarget($item['path'],$code);
+                    $item['restorable']=true;
+                } catch (RuntimeException) {
+                    $item['restorable']=false;
+                }
+            }
+            return $listing;
         });
     }
 
