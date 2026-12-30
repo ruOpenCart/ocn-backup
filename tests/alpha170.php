@@ -17,6 +17,7 @@ $engine=Runtime::open(getcwd(),DB_HOSTNAME,(int)DB_PORT,DB_USERNAME,DB_PASSWORD,
 $db=new mysqli('db','root',getenv('TEST_PASSWORD'),'opencart');
 $db->set_charset('utf8mb4');
 if (($argv[1]??'')==='resume') {
+    copy('/tmp/orig.policy','/var/www/vault/.destinations.json');
     $db->query("UPDATE oc_setting SET value='0' WHERE store_id=0 AND `key`='config_maintenance'");
     exit;
 }
@@ -136,4 +137,11 @@ ok170($check['outcomes'][97005]==='applied' && $check['outcomes'][97006]==='unkn
 $events=\OcnBackup\RestoreHistory::report(getenv('OCN_BACKUP_DIR'),null,null);
 ok170($events['rows'][0]['state']==='unknown','partial not applied');
 try{Entity::batch('category','97005,97002',1,'outcome','',$job['id']);throw new LogicException('mismatch');}catch(RuntimeException){}
+ok170($check['reason']==='conflict' && $check['details'][97006]==='blocked','conflict');
+ok170(Entity::batch('category',$ids,1,'resume',$plan['digest'],$job['id'])['state']==='stopped','no replay');
+$file='/var/www/vault/.destinations.json';
+copy($file,'/tmp/orig.policy');
+$config=json_decode(file_get_contents($file),true);
+$config['task']=['kind'=>'audit','queued'=>time()-90,'started'=>time()-60,'attempts'=>1];
+file_put_contents($file,json_encode($config));
 echo "PASS group outcome bound to original list and no false success\n";

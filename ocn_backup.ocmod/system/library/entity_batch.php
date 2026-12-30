@@ -44,24 +44,39 @@ trait EntityBatch {
             if (($engine->entityJournal($batchKey)['members']??null)!==$members) throw new \RuntimeException('group');
             $states=[];
             foreach ($ids as $id) $states[$id]=self::outcome($type,$id,$operator,$point,false)['state'];
+            $details=$states;
+            foreach ($ids as $id) {
+                if ($states[$id]==='unknown' && !$engine->entityJournal(self::operationKey($type,$id,$operator,$point,false))) {
+                    $details[$id]=($saved['blocked']??0)===$id?'blocked':'waiting';
+                }
+            }
             if (!array_diff($states,['applied'])) {
                 RestoreHistory::record((string)getenv('OCN_BACKUP_DIR'),$point,$type,'applied',false,resolve:true);
             }
-            if ($phase==='resume' && isset($saved['plans']) && $saved['until']>=time()
+            $reason=match(true) {
+                !array_diff($states,['applied'])=>'complete',
+                in_array('unknown',$details,true)=>'uncertain',
+                in_array('unchanged',$details,true)=>'unchanged',
+                isset($saved['blocked'])=>'conflict',
+                ($saved['until']??0)<time()=>'expired',
+                default=>'review'
+            };
+            $report=['outcomes'=>$states,'details'=>$details,'reason'=>$reason];
+            if ($phase==='resume' && $reason==='review' && isset($saved['plans']) && $saved['until']>=time()
                 && hash_equals($expected,$saved['digest']) && in_array('unknown',$states,true)) {
                 foreach ($ids as $id) {
                     if ($states[$id]==='applied') continue;
                     if ($engine->entityJournal(self::operationKey($type,$id,$operator,$point,false))) {
-                        return ['state'=>'stopped','outcomes'=>$states];
+                        return ['state'=>'stopped']+$report;
                     }
                 }
-                return ['state'=>'reviewed','outcomes'=>$states,'point'=>$point,'digest'=>$expected];
+                return ['state'=>'reviewed','point'=>$point,'digest'=>$expected]+$report;
             }
-            return ['state'=>'review','outcomes'=>$states];
+            return ['state'=>$reason==='conflict'?'stopped':'review']+$report;
         }
         $rows = $plans = [];
         if ($phase==='step' && $saved) {
-            if (($saved['members']??null)!==$members || !isset($saved['plans']) || $saved['until']<time()) throw new \RuntimeException('expired');
+            if (($saved['members']??null)!==$members || !isset($saved['plans']) || isset($saved['blocked']) || $saved['until']<time()) throw new \RuntimeException('expired');
             $plans=$saved['plans'];
         } else foreach ($ids as $id) {
             $item=self::admin($type,$id,null,'');
@@ -91,7 +106,7 @@ trait EntityBatch {
                 $engine->entityJournal($batchKey,compact('members','plans','digest')+['until'=>time()+86400]);
                 RestoreHistory::record($vault,$point,$type,'unknown',false);
             } elseif ($phase!=='step' || $saved['members']!==$members || !hash_equals($saved['digest'],$digest)
-                || $saved['until']<time()) throw new \RuntimeException('duplicate');
+                || isset($saved['blocked']) || $saved['until']<time()) throw new \RuntimeException('duplicate');
             foreach ($plans as $id=>$hash) {
                 $key=self::operationKey($type,$id,$operator,$point,false);
                 $entry=$engine->entityJournal($key);
@@ -105,10 +120,15 @@ trait EntityBatch {
                         DB_DATABASE,DB_PREFIX,$type,$id,$hash,'TESTED_BACKED_UP_OFFLINE',dirname(DIR_APPLICATION),
                         getenv('OCN_RESTORE_DIR').'/web/image',DB_HOSTNAME,(int)DB_PORT,
                         (string)getenv('OCN_ENTITY_USER'),(string)getenv('OCN_ENTITY_PASSWORD'),true,null,$engine,$key));
-                    if ($row['state']!=='applied') break;
+                    if ($row['state']!=='applied') throw new \RuntimeException('blocked');
                     $done[]=$id;
                     if ($phase==='step') break;
                 } catch (\Throwable) {
+                    if (!$engine->entityJournal($key)) {
+                        $group=$engine->entityJournal($batchKey);
+                        $group['blocked']=$id;
+                        $engine->entityJournal($batchKey,$group);
+                    }
                     $uncertain=$id;
                     break;
                 }

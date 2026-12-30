@@ -320,9 +320,17 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
       }
       function progress(data){
         output.replaceChildren();
-        const statesById=data.outcomes||{};
+        const statesById=data.details||data.outcomes||{};
+        states.waiting=tr('Запись не начата','Not started');
         const done=data.completed||Object.keys(statesById).filter(k=>statesById[k]==='applied');
         const items=list();
+        const notes={
+          conflict:tr('Запись заблокирована. Проверьте занятые ID, связи и SEO-адреса. Если осталась одна запись, восстановите её отдельно. Для нескольких составьте новый план.','Write blocked. Check IDs, dependencies and SEO URLs. Restore a single remaining record separately. Replan multiple remaining records.'),
+          expired:tr('Срок плана истёк. Проверьте результат и составьте новый план.','Plan expired. Check results and prepare a new plan.'),
+          uncertain:tr('Результат записи неизвестен. Сверьте историю и данные магазина до любых повторных действий.','Outcome unknown. Check history and store data before retrying.'),
+          unchanged:tr('Изменения не подтверждены. Сверьте данные и составьте новый план.','No change confirmed. Check data and replan.')
+        };
+        if(notes[data.reason])add(output,'div',notes[data.reason],'alert alert-warning');
         add(output,'strong',tr('Восстановлено','Restored')+' · '+done.length+' / '+items.length);
         const bar=add(output,'progress');bar.max=items.length;bar.value=done.length;
         for(const k of items){
@@ -347,6 +355,9 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
             progress(data);ctx.token=data.token;
           }
           output.replaceChildren();
+          if(data.state==='stopped'&&data.completed){
+            data=await request('entity_batch',{phase:'outcome',kind,ids:selection,point:ctx.point});
+          }
           if(data.outcomes||data.completed)progress(data);
           for(const row of data.rows||[])add(output,'p','#'+row.id+' · '+states[row.state]+' · '+parts(row.counts));
           if(data.state==='ready')button(controls,tr('Создать страховочную копию','Create safety backup'),()=>batch('prepare',{digest:data.digest,token:data.token}));
