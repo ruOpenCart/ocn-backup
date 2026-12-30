@@ -647,7 +647,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'file_plan','file_prepare','file_check','file_apply','file_undo','file_resume' => $this->fileEnabled()?'restore':null,
             'restore_history' => 'restore',
             'entity_undo' => $this->entityEnabled() && getenv('OCN_ENTITY_UNDO') === '1' ? 'delete' : null,
-            'entity_plan', 'entity_prepare', 'entity_check', 'entity_result', 'entity_apply' => $this->entityEnabled() ? 'restore' : null,
+            'entity_batch', 'entity_plan', 'entity_prepare', 'entity_check', 'entity_result', 'entity_apply' => $this->entityEnabled() ? 'restore' : null,
             'rules' => $this->allowed('restore') ? 'schedule' : null,
             'destinations' => $this->allowed('cloud') && $this->allowed('download') ? 'schedule' : null,
             'protect', 'undo', 'purge' => 'delete',
@@ -686,6 +686,38 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 }
                 $result = $this->cloudAction($action, $post);
                 $this->response->setOutput(json_encode($result, JSON_THROW_ON_ERROR));
+                return;
+            }
+            if ($action === 'entity_batch') {
+                $kind = $post['kind'] ?? '';
+                $phase = $post['phase'] ?? '';
+                if (!in_array($kind,['category','product'],true) || !$this->allowed('create') || !$this->allowed('download')
+                    || !$this->allowed('delete') || !$this->user->hasPermission('modify','catalog/'.$kind)
+                    || !$this->user->hasPermission('access','catalog/'.$kind)) throw new \RuntimeException('permission');
+                $key = 'ocn_backup_batch';
+                $plan = $this->session->data[$key] ?? [];
+                if ($phase === 'plan') unset($this->session->data[$key]);
+                if (in_array($phase,['prepare','apply'],true)) {
+                    unset($this->session->data[$key]);
+                    if (($post['tested'] ?? '') !== '1' || ($post['ocn_risk_ack'] ?? '') !== '1'
+                        || ($plan['until'] ?? 0) <= time() || $phase !== $plan['next']
+                        || !hash_equals($plan['token'],$post['token'] ?? '')
+                        || $plan['point'] !== ($post['point'] ?? '') || $plan['digest'] !== ($post['digest'] ?? '')) {
+                        throw new \RuntimeException('confirmation');
+                    }
+                }
+                require_once DIR_EXTENSION.'ocn_backup/system/library/entity.php';
+                $result = \OcnBackup\Entity::batch($kind,$post['ids'] ?? '',$this->user->getId(),$phase,
+                    $post['digest'] ?? '',$post['point'] ?? '');
+                if (in_array($result['state'],['ready','reviewed'],true) && isset($result['digest'])) {
+                    $this->session->data[$key] = ['until'=>time()+300,'token'=>$result['token']=bin2hex(random_bytes(24)),
+                        'point'=>$result['point'] ?? '', 'digest'=>$result['digest'],'next'=>$phase==='plan'?'prepare':'apply'];
+                }
+                if ($phase==='apply' || $phase==='outcome') {
+                    $this->cache->delete('product');
+                    $this->cache->delete('category');
+                }
+                $this->response->setOutput(json_encode($result,JSON_THROW_ON_ERROR));
                 return;
             }
             if (in_array($action, ['entity_plan','entity_prepare','entity_check','entity_result','entity_apply','entity_undo'], true)) {
@@ -770,7 +802,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'storage_test' => $engine->storageTest(),
                 'compare' => $engine->compare($post['base'] ?? '', $id, $post['base_digest'] ?? '', $post['digest'] ?? ''),
                 'chain' => $engine->chain((string)($post['id'] ?? '')),
-                'status' => $engine->overview() + ['fleet'=>$this->allowed('schedule') ? Monitor::fleet() : [], 'schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
+                'status' => $engine->overview() + ['health'=>$engine->health(),'fleet'=>$this->allowed('schedule') ? Monitor::fleet() : [], 'schedule' => $schedule->status(), 'cloud' => $this->cloudStatus($engine)],
                 'step' => $engine->step($id, filter_var($post['cursor'] ?? null, FILTER_VALIDATE_INT, FILTER_NULL_ON_FAILURE)),
                 'delete' => $engine->delete($id, true),
                 'restore' => $engine->restore($id, $post['digest'] ?? '', DB_DATABASE)
@@ -801,6 +833,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             if ($action === 'status' && $this->allowed('restore')) {
                 $result['restore_progress'] = \OcnBackup\Files::restoreProgress(getenv('OCN_BACKUP_DIR'));
             }
+            if ($action === 'status' && !$this->allowed('cloud')) unset($result['audit']);
             if ($action === 'status' && !$this->allowed('delete')) unset($result['trash']);
             if ($action === 'preview' && $profile === 'custom') {
                 $result['related'] = $this->related($selection);

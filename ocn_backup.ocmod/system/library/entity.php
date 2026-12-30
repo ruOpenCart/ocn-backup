@@ -11,7 +11,10 @@ require_once __DIR__ . '/entity_extra.php';
 
 require_once __DIR__ . '/entity_safety.php';
 
+require_once __DIR__.'/entity_batch.php';
+
 final class Entity {
+    use EntityBatch;
     use EntityLinks, EntityUndo, EntitySafety, EntityFields, EntityExtra;
 
     // Neither column names nor replacement values come from a form.
@@ -180,6 +183,12 @@ final class Entity {
         $this->blockers = array_merge($this->blockers, $this->images->blockers);
         $plan = ['source' => $this->source, 'target' => $this->target, 'type' => $this->type, 'id' => $this->id,
             'tables' => $tables, 'files' => array_values($this->images->files)];
+        $plan['components'] = [
+            'attributes'=>count($this->rows['product_attribute'] ?? []),
+            'options'=>count($this->rows['product_option'] ?? []),
+            'values'=>count($this->rows['product_option_value'] ?? []),
+            'images'=>count($this->images->files)
+        ];
         $hash = hash('sha256', serialize([$plan, $this->rows, $this->schema, $this->references,
             $location,
             $this->query('SELECT @@hostname, @@port, CURRENT_USER()')]));

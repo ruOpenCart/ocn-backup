@@ -264,6 +264,52 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
     const id=label(form,'ID',node('input'));
     id.type='number';id.min=1;id.max=2147483647;id.value='1';
     if(box.dataset.entity==='1'){
+      const bulk=add(help,'details');
+      add(bulk,'summary',tr('Группа удалённых товаров или категорий','Deleted products or categories'));
+      const group=label(bulk,tr('Тип записей','Record type'),node('select'));
+      group.add(new Option(t.product||tr('Товары','Products'),'product'));
+      group.add(new Option(tr('Категории','Categories'),'category'));
+      const ids=label(bulk,tr('От 2 до 10 ID через запятую','2 to 10 comma-separated IDs'),node('input'));
+      ids.placeholder='12, 35';
+      add(bulk,'p',tr('Данные берутся из пробной базы. Каждый ID записывается отдельно. При ошибке предыдущие записи сохранятся.','Uses the trial database. Each ID commits separately. Earlier records remain after a failure.'));
+      const output=add(bulk,'div'),controls=add(bulk,'div',null,'bx-row');
+      const reset=()=>{
+        controls.replaceChildren();output.replaceChildren();
+        button(controls,tr('Получить план','Preview'),()=>batch('plan',{}));
+      };
+      ids.oninput=group.onchange=reset;
+      async function batch(phase,ctx){
+        const change=['prepare','apply'].includes(phase);
+        if(change&&!confirm((phase==='prepare'?tr('Создать страховочную копию?','Create safety backup?'):tr('Записать группу в магазин? Возможна частичная запись и потеря данных.','Write this group? Partial writes and data loss are possible.'))+
+          '\n'+tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию и понимаю последствия.','I tested on a test store, saved an independent backup and understand the risks.')))return;
+        const list=ids.value.split(',').map(x=>x.trim()).join(',');
+        group.disabled=ids.disabled=true;
+        controls.replaceChildren();output.textContent='…';
+        try{
+          const data=await request('entity_batch',{phase,kind:group.value,ids:list,...ctx,...(change?{tested:1,ocn_risk_ack:1}:{})});
+          output.replaceChildren();
+          for(const row of data.rows||[])add(output,'p','#'+row.id+' · '+row.state+' · '+parts(row.counts));
+          if(data.state==='ready')button(controls,tr('Создать страховочную копию','Create safety backup'),()=>batch('prepare',{digest:data.digest,token:data.token}));
+          else if(['pending','running','verifying'].includes(data.state)){
+            add(output,'p',tr('Ожидаем фоновую копию','Waiting for safety backup')+' · '+data.id);
+            button(controls,tr('Проверить готовность','Check readiness'),()=>batch('review',{digest:ctx.digest,point:data.id}));
+          }else if(data.state==='reviewed'){
+            add(output,'p',tr('Страховочная копия','Safety copy')+' · '+data.point);
+            button(controls,tr('Восстановить группу','Restore group'),()=>batch('apply',{...ctx,token:data.token}),'danger');
+          }else{
+            add(output,'p',data.state);
+            if(data.completed)add(output,'p',tr('Записаны','Applied')+' · '+data.completed.join(', ')+' / '+tr('Без подтверждения','Unconfirmed')+' · '+data.unconfirmed.join(', '));
+            for(const [id,state] of Object.entries(data.outcomes||{}))add(output,'p','#'+id+' · '+state);
+          }
+        }catch(e){output.textContent=e.message;}
+        finally{
+          group.disabled=ids.disabled=false;
+          if(ctx.point)button(controls,tr('Проверить результат','Check outcome'),()=>batch('outcome',{point:ctx.point}));
+          button(controls,tr('Начать заново','Start again'),reset);
+        }
+      }
+      function parts(c){return [tr('Атрибуты','Attributes'),tr('Опции','Options'),tr('Значения','Values'),tr('Изображения','Images')].map((k,i)=>k+' '+[c.attributes,c.options,c.values,c.images][i]).join(' · ');}
+      reset();
       const preview=button(form,tr('Проверить и показать план','Review restore plan'),()=>run('entity_plan'),'primary');
       preview.id='bk-record-plan';
       const compare=button(form,tr('Сравнить поля','Compare fields'),()=>run('entity_plan',null,null,'compare'));
@@ -424,6 +470,7 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
           const done=data.state==='applied', blocked=data.state==='blocked';
           add(panel,'b',done?(data.fields?tr('Поля восстановлены','Fields restored'):tr('Запись восстановлена','Record restored')):blocked?tr('Восстановление заблокировано','Restore blocked'):tr('Можно восстановить','Ready to restore'),blocked?'text-danger':'text-success');
           add(panel,'p',data.source+' → '+data.target+' · '+(data.type==='setting'?tr('Магазин','Store'):type.selectedOptions[0].text)+' #'+(data.store??data.id)+' · '+tr('Строк','Rows')+' '+Object.values(data.tables).reduce((a,b)=>a+b,0));
+          if(data.components&&data.type==='product')add(panel,'p',parts(data.components));
           if(data.fields&&!blocked)renderFields(data);
           if(data.setting){
             const line=add(panel,'div',undefined,'bx-field-line bx-safety');

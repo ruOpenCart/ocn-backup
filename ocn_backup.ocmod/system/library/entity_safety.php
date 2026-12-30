@@ -79,7 +79,7 @@ trait EntitySafety {
                 $engine->entityJournal($key,$entry);
             }
         });
-        if ($state !== 'unknown') {
+        if ($state !== 'unknown' && !$engine->entityJournal(hash('sha256','batch-point|'.$point))) {
             RestoreHistory::record((string)getenv('OCN_BACKUP_DIR'),$point,$type,$state,$undo,resolve:true);
         }
         return ['state'=>$state,'point'=>$point];
