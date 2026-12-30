@@ -179,6 +179,9 @@ foreach (['consent','operator','integrity'] as $failure) {
     }
 }
 echo "PASS missing consent, different operator and damaged point refused before write\n";
+function recent160(): array {
+    return RestoreHistory::report('/vault',null,null)['rows'];
+}
 $interrupt = 'before';
 try {
     Entity::admin('category',3,$digest,CONFIRM,null,$point,1);
@@ -191,9 +194,13 @@ try {
     Entity::admin('category',3,$digest,CONFIRM,null,$point,1);
     throw new \RuntimeException('replayed');
 } catch (\RuntimeException $e) { expect($e->getMessage()==='duplicate','duplicate'); }
+expect(recent160()[0]['state']==='unchanged','history rollback');
 echo "PASS killed connection before COMMIT, unchanged, replay rejected\n";
 $point = preparePoint($digest);
-$result = Entity::admin('category', 3, $digest, CONFIRM,null,$point,1);
+$result = Entity::admin('category', 3, $digest, CONFIRM,null,$point,1,true);
+$until=$result['undo_until'];
+expect($until>time() && $until<=time()+300 && recent160()[0]['window']==='closed','session hidden');
+expect(RestoreHistory::report('/vault',$point['id'],$until)['rows'][0]['window']==='open','window');
 $applied = $read();
 expect($result['state'] === 'applied' && count($applied['category']) === 2
     && $applied['category_description'] === [['3','Фото']] && $applied['category_path'] === [['3','3','0']], 'apply');
@@ -215,15 +222,37 @@ $interrupt = 'after';
 try { Entity::admin('category',3,$digest,CONFIRM,$receipt,null,1); }
 catch (\RuntimeException $e) { expect($e->getMessage()==='lost response','undo loss'); }
 expect(!$interrupt && Entity::outcome('category',3,1,$point['id'],true)['state']==='undone' && $read()===$initial,'undo');
+expect(recent160()[0]['state']==='undone' && recent160()[2]['window']==='reversed','undo history');
 echo "PASS lost undo reply, original rows restored\n";
 $point = preparePoint($digest);
 $interrupt = 'after';
 try { Entity::admin('category',3,$digest,CONFIRM,null,$point,1); }
 catch (\RuntimeException $e) { expect($e->getMessage()==='lost response','apply loss'); }
 expect(!$interrupt && $read()===$applied,'committed');
+$beforeHistory=recent160();
+expect($beforeHistory[0]['state']==='unknown','premature outcome');
 expect(Entity::outcome('category',3,2,$point['id'],false)['state']==='unknown','operator');
 $db->query("UPDATE shop.oc_category SET parent_id=5 WHERE category_id=9");
 expect(Entity::outcome('category',3,1,$point['id'],false)['state']==='unknown','divergence');
 $db->query("UPDATE shop.oc_category SET parent_id=0 WHERE category_id=9");
 expect(Entity::outcome('category',3,1,$point['id'],false)['state']==='applied' && $read()===$applied,'reconciled');
+$afterHistory=recent160();
+expect(count($afterHistory)===count($beforeHistory) && $afterHistory[0]['state']==='applied'
+    && $afterHistory[0]['until']===null,'resolved once without new rights');
+$file='/vault/.restore-history.json';
+$raw=file_get_contents($file);
+expect(!str_contains($raw,DB_PASSWORD) && !preg_match('/Фото|token|operator|receipt|password|digest|sha256|customer|@|[a-f0-9]{64}/i',$raw),'privacy');
+$list=json_decode($raw,true);
+$list[0]['at']=time()-301;
+$list[0]['until']=$list[0]['at']+300;
+$list[0]['email']='privacy@example.invalid';
+$list[1]['at']=time()-91*86400;
+$list[2]['type']='unexpected';
+file_put_contents($file,json_encode($list));
+expect(recent160()[0]['window']==='expired' && count(recent160())===count($list)-2
+    && !str_contains(json_encode(recent160()),'privacy'),'expiry and allowlist');
+for($i=0;$i<105;$i++) RestoreHistory::record('/vault',bin2hex(random_bytes(16)),'trial','passed');
+expect(count(recent160())===100 && count(json_decode(file_get_contents($file),true))===100
+    && !str_contains(file_get_contents($file),'privacy'),'bounded');
+echo "PASS history privacy, lost reply, role/session deadline, reversal, expiry, allowlist and 100 entry limit\n";
 echo "PASS lost apply reply, other operator and changed DB unknown, matching data confirmed\n";

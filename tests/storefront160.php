@@ -45,6 +45,9 @@ $schedule->configure($options,$now);
 $step=function ($site,$reason=null) use (&$now,$db,$root,$schedule) {
     $state=$schedule->tick($now+=86400);
     $trial=$state['probe'];
+    $event=\OcnBackup\RestoreHistory::report(getenv('OCN_BACKUP_DIR'),null,null)['rows'][0]??[];
+    expect160(($event['type']??null)==='scheduled' && $event['state']===$trial['state']
+        && $event['point']===substr($trial['id'],0,12) && $event['window']==='none','scheduled history');
     $safe=array_intersect_key($trial,array_flip(['profile','state','storefront','duration_ms','restore_ms','storefront_ms','reason','tables','files']));
     $safe['at']=time();
     echo json_encode($safe),PHP_EOL;

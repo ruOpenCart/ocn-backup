@@ -7,7 +7,13 @@ $env:TEST_PASSWORD = [guid]::NewGuid().ToString('N').Substring(0,16)
 $env:RESCUE_CASE = $Variant
 $env:RESCUE_ENGINE = $Engine
 $env:PW_MODULES = (Resolve-Path "$PSScriptRoot/../../theme/build/qa/node_modules").Path
-$p = 'rescue' + [guid]::NewGuid().ToString('N').Substring(0,10)
+$p=$env:OCN_PROJECT
+if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') {throw 'Use docker/ports.php backup temp vanilla'}
+foreach ($kind in 'container','network','volume') {
+    $flag=if ($kind -eq 'container'){'-aq'}else{'-q'}
+    $existing=docker $kind ls $flag --filter "label=com.docker.compose.project=$p"
+    if ($LASTEXITCODE -or $existing) {throw "Project already used or unavailable"}
+}
 $dc = @('compose','-p',$p,'-f','rescue.yaml')
 $shop = @('exec','-T','--user','www-data','shop')
 $cli = $shop + @('php','-d','auto_prepend_file=','/opt/backup/system/recover.php')
@@ -75,6 +81,9 @@ try {
         Invoke-RescueCompose @shop php /tests/rescue_fixture.php active
         Invoke-RescueCompose @cli rollback --accept-loss --tested
         Invoke-RescueCompose @shop php /tests/rescue_fixture.php rolledback
+        $events=Invoke-RescueCompose @shop php -r '$rows=json_decode(file_get_contents(getenv("OCN_BACKUP_DIR")."/.restore-history.json"),true);foreach(array_slice($rows,0,2) as $row) echo $row["type"]."-".$row["state"].",";'
+        if ($events -ne 'rollback-passed,switch-passed,') {throw "Invalid recovery history"}
+        Write-Output 'PASS emergency switch and rollback history'
     } elseif ($Scenario -eq 'web') {
         Invoke-RescueCompose exec -d --user www-data shop sh -c 'umask 077; php -d auto_prepend_file= /opt/backup/system/recover.php serve >/handoff/key'
         Invoke-RescueCompose run --rm --no-deps -e "RESCUE_CASE=$Variant" browser node rescue.cjs

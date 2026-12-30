@@ -1225,6 +1225,77 @@
     };
   });
   const tabs = [...root.querySelectorAll('[data-tab]')];
+  const restorePanel = el('restores');
+  let reportTimer, reportSequence = 0;
+  if (restorePanel) {
+    const type = el('rh-type'), state = el('rh-state'), refreshButton = el('rh-refresh');
+    const table = restorePanel.querySelector('table'), list = el('rh-list'), more = el('rh-more');
+    const message = el('rh-status');
+    const format = value => new Date(value * 1000).toLocaleString(t.units.startsWith('B') ? 'en-GB' : 'ru',
+      {timeZone:'UTC',dateStyle:'short',timeStyle:'medium'});
+    let rows = [], limit = 8, received, now;
+    function render() {
+      clearTimeout(reportTimer);
+      const clock = now + Math.floor((performance.now()-received)/1000);
+      const items = rows.filter(row => (!type.value || row.type===type.value) && (!state.value || row.state===state.value));
+      message.textContent = !items.length ? t.rh_empty : items.some(row=>row.state==='unknown') ? t.rh_check : '';
+      table.hidden = !items.length;
+      more.hidden = items.length <= limit;
+      list.replaceChildren();
+      let next = Infinity;
+      for (const item of items.slice(0,limit)) {
+        const tr = node('tr');
+        const cell = (key, value) => {
+          const td = node('td');
+          td.dataset.label = t['rh_'+key];
+          td.append(value);
+          tr.append(td);
+          return td;
+        };
+        cell('time',format(item.at));
+        cell('action',(item.reverse ? t.rh_reverse+' · ' : '')+t['rh_'+item.type]);
+        cell('point',node('code',item.point));
+        const badge = node('span',t['rh_'+item.state]);
+        badge.className = 'rh-'+item.state;
+        cell('result',badge);
+        const expired = item.until && item.until <= clock;
+        const windowState = expired && ['open','closed'].includes(item.window) ? 'expired' : item.window;
+        const deadline = cell('window',windowState==='none' ? '—' : t['rh_'+windowState]);
+        deadline.dataset.window = windowState;
+        if (item.until && windowState!=='reversed') {
+          if (windowState==='open') deadline.append(' '+format(item.until));
+          else deadline.append(node('small',format(item.until)));
+          if (!expired) next = Math.min(next,item.until);
+        }
+        list.append(tr);
+      }
+      if (Number.isFinite(next)) reportTimer = setTimeout(render,Math.max(1,(next-now)*1000-(performance.now()-received)));
+    }
+    type.onchange = state.onchange = () => {limit=8;render();};
+    more.onclick = () => {limit+=8;render();};
+    refreshButton.onclick = async () => {
+      const seq = ++reportSequence;
+      clearTimeout(reportTimer);
+      refreshButton.disabled = type.disabled = state.disabled = true;
+      table.hidden = more.hidden = true;
+      list.replaceChildren();
+      rows = [];
+      message.textContent = t.rh_wait;
+      try {
+        const result = await request('restore_history');
+        if (seq!==reportSequence) return;
+        rows = result.rows;
+        now = result.now;
+        received = performance.now();
+        render();
+        type.disabled = state.disabled = false;
+      } catch {
+        if (seq===reportSequence) message.textContent = t.rh_unavailable;
+      } finally {
+        if (seq===reportSequence) refreshButton.disabled = false;
+      }
+    };
+  }
   function selectTab(selectedTab) {
     if (selectedTab.hidden) return;
     for (const tab of tabs) {
@@ -1235,6 +1306,13 @@
       page.hidden = !active;
       const panel = page.querySelector(':scope > details');
       if (panel) panel.open = active;
+    }
+    if (restorePanel) {
+      if (selectedTab.dataset.tab==='log') el('rh-refresh').onclick();
+      else {
+        ++reportSequence;
+        clearTimeout(reportTimer);
+      }
     }
     selectedTab.focus();
   }

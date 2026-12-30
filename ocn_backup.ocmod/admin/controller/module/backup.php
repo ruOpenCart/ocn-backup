@@ -228,7 +228,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         }
         $plan = $this->session->data[$key] ?? [];
         unset($this->session->data[$key]);
-        if ($apply && (!$plan || $plan['until'] < time() || $plan['id'] !== $id || $plan['type'] !== $type
+        if ($apply && (!$plan || $plan['until'] <= time() || $plan['id'] !== $id || $plan['type'] !== $type
             || $plan['operator'] !== $this->user->getId() || !hash_equals($plan['token'], $post['token'] ?? '')
             || ($post['tested'] ?? '') !== '1' || ($post['ocn_risk_ack'] ?? '') !== '1')) {
             throw new \RuntimeException('confirmation');
@@ -250,7 +250,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         } else {
             $result = \OcnBackup\Entity::admin($type, $id, $apply ? $plan['digest'] : null,
                 $apply ? 'TESTED_BACKED_UP_OFFLINE' : '', $undo ? $plan['receipt'] : null,
-                $apply ? ($plan['checkpoint'] ?? null) : null, $operator);
+                $apply ? ($plan['checkpoint'] ?? null) : null, $operator, $this->allowed('delete'));
         }
         if ($result['state'] === 'ready') {
             $result['token'] = bin2hex(random_bytes(32));
@@ -259,16 +259,16 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 'until'=>time()+300, 'id'=>$id, 'type'=>$type, 'operator'=>$this->user->getId()];
         }
         unset($result['digest']);
-        if ($result['state'] === 'applied' && $this->allowed('delete') && getenv('OCN_ENTITY_UNDO') === '1') {
+        if (isset($result['undo_until'])) {
             $result['undo'] = bin2hex(random_bytes(32));
             $this->session->data['ocn_backup_reverse'] = ['digest'=>$plan['digest'], 'token'=>$result['undo'],
-                'until'=>time()+300, 'id'=>$id, 'type'=>$type, 'operator'=>$this->user->getId(),
+                'until'=>$result['undo_until'], 'id'=>$id, 'type'=>$type, 'operator'=>$this->user->getId(),
                 'receipt'=>$result['receipt'] + ['checkpoint'=>$result['checkpoint']]];
         }
         unset($result['receipt']);
         if ($apply) unset($this->session->data['ocn_backup_pending']);
         if (in_array($result['state'], ['applied','undone'], true)) {
-            $this->log->write('OCN Backup entity ' . $result['state'] . ' ' . $type . ' #' . $id . ' operator ' . $this->user->getId());
+            $this->log->write('OCN Backup entity ' . $result['state'] . ' ' . $type);
             $this->cache->delete('product');
             $this->cache->delete('category');
         }
@@ -564,6 +564,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             'cloud_authorize', 'cloud_exchange', 'cloud_list', 'cloud_upload', 'cloud_resume',
             'cloud_download', 'cloud_configure' => 'cloud',
             'budget', 'schedule', 'acknowledge' => 'schedule',
+            'restore_history' => 'restore',
             'entity_undo' => $this->entityEnabled() && getenv('OCN_ENTITY_UNDO') === '1' ? 'delete' : null,
             'entity_plan', 'entity_prepare', 'entity_check', 'entity_result', 'entity_apply' => $this->entityEnabled() ? 'restore' : null,
             'rules' => $this->allowed('restore') ? 'schedule' : null,
@@ -615,6 +616,15 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 $restore ? getenv('OCN_RESTORE_USER') : DB_USERNAME,
                 $restore ? getenv('OCN_RESTORE_PASSWORD') : DB_PASSWORD,
                 $restore ? getenv('OCN_RESTORE_DATABASE') : DB_DATABASE, DB_PREFIX);
+            if ($action === 'restore_history') {
+                $reverse = $this->session->data['ocn_backup_reverse'] ?? [];
+                if (($reverse['operator'] ?? null) !== $this->user->getId() || !$this->allowed('delete')
+                    || !$this->entityEnabled() || getenv('OCN_ENTITY_UNDO') !== '1') $reverse = [];
+                $this->response->addHeader('Cache-Control: private, no-store');
+                $this->response->setOutput(json_encode(\OcnBackup\RestoreHistory::report((string)getenv('OCN_BACKUP_DIR'),
+                    $reverse['receipt']['checkpoint']['id'] ?? null,$reverse['until'] ?? null),JSON_THROW_ON_ERROR));
+                return;
+            }
             $id = $post['id'] ?? '';
             $profile = $post['profile'] ?? 'database';
             $selection = $post['selection'] ?? [];

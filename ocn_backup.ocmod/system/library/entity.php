@@ -40,7 +40,7 @@ final class Entity {
     }
 
     public static function admin(string $type, int $id, ?string $digest, string $confirmation, ?array $undo = null,
-        ?array $checkpoint = null, int $operator = 0): array {
+        ?array $checkpoint = null, int $operator = 0, bool $allowUndo = false): array {
         $engine = self::adminEngine();
         if (!isset(self::TABLES[$type]) || $id < 1 || ($undo !== null && ($digest === null
             || getenv('OCN_ENTITY_UNDO') !== '1' || empty($undo['checkpoint'])))) throw new \InvalidArgumentException();
@@ -50,19 +50,38 @@ final class Entity {
             if (!$checkpoint || $confirmation !== 'TESTED_BACKED_UP_OFFLINE') throw new \InvalidArgumentException();
             $operation = self::operationKey($type,$id,$operator,$checkpoint['id'],$undo !== null);
         }
-        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine, $operator, $operation) {
+        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine, $operator, $operation, $allowUndo) {
             if ($digest !== null) {
                 if (!$undo) {
                     $job = $engine->safetyStatus($checkpoint['id'],self::scope($type,$id,$operator,$digest));
                     if ($job['state'] !== 'done' || $job['sha256'] !== $checkpoint['digest']) throw new \RuntimeException('safety');
                 }
                 if ($engine->entityJournal($operation)) throw new \RuntimeException('duplicate');
-                $engine->assertSafetyCopy($checkpoint['id'], $checkpoint['digest']);
+                $point = $checkpoint['id'];
+                $vault = (string)getenv('OCN_BACKUP_DIR');
+                RestoreHistory::record($vault,$point,$type,'unknown',$undo !== null);
             }
             $run = static fn() => self::process((string)getenv('OCN_RESTORE_DATABASE'), DB_DATABASE, DB_PREFIX, $type, $id,
                 $digest, $confirmation, dirname(DIR_APPLICATION), getenv('OCN_RESTORE_DIR') . '/web/image',
                 DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo, $engine, $operation);
-            $result = $digest === null ? $run() : Writers::pause($run);
+            if ($digest === null) {
+                $result = $run();
+                return;
+            }
+            try {
+                $engine->assertSafetyCopy($point, $checkpoint['digest']);
+                $result = Writers::pause($run);
+            } catch (\Throwable $error) {
+                // After durable intent only the receipt and an explicit outcome check can resolve ambiguity.
+                if (!$engine->entityJournal($operation)) {
+                    RestoreHistory::record($vault,$point,$type,'failed',$undo !== null,resolve:true);
+                }
+                throw $error;
+            }
+            if ($allowUndo && $result['state']==='applied' && getenv('OCN_ENTITY_UNDO')==='1') {
+                $result['undo_until'] = time()+300;
+            }
+            RestoreHistory::record($vault,$point,$type,$result['state'],$undo !== null,$result['undo_until'] ?? null,true);
         });
         if ($checkpoint) $result['checkpoint'] = $checkpoint;
         return $result;

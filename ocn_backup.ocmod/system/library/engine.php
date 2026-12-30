@@ -17,6 +17,7 @@ require_once __DIR__ . '/probe.php';
 require_once __DIR__ . '/backup_alert.php';
 
 require_once __DIR__ . '/background.php';
+require_once __DIR__ . '/restore_history.php';
 
 final class Engine {
     use Background;
@@ -803,9 +804,13 @@ final class Engine {
     private function action(string $id, string $action, callable $operation): mixed {
         $this->validateId($id);
         return $this->locked(function () use ($id, $action, $operation) {
+            $type = match ($action) { 'restore'=>'trial', 'rehearse'=>'scheduled', default=>null };
+            if ($type) RestoreHistory::record($this->vault,$id,$type,'unknown');
             try {
                 $result = $operation();
+                if ($type) RestoreHistory::record($this->vault,$id,$type,'passed',resolve:true);
             } catch (Throwable $error) {
+                if ($type) RestoreHistory::record($this->vault,$id,$type,'failed',resolve:true);
                 $this->log($id, $action, 'error');
                 throw $error;
             }

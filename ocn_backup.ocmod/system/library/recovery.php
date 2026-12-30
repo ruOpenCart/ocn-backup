@@ -100,6 +100,9 @@ final class Recovery {
         }
         self::check(rename($tmp, "$this->vault/.rescue.json"), 'disk');
         $this->state = $data;
+        if ($phase === 'active' || $phase === 'rolled_back') {
+            RestoreHistory::record($this->vault,$data['id'],$phase === 'active' ? 'switch' : 'rollback','passed');
+        }
     }
 
     private function db(array $config): mysqli {
