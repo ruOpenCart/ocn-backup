@@ -25,7 +25,13 @@ trait EntityLinks {
     }
 
     private function checkLinks(): void {
-        $required = $this->type === 'order' ? ['order_product', 'order_total'] : [$this->type . '_description'];
+        $required = match ($this->type) {
+            'order'=>['order_product','order_total'],
+            'customer'=>[],
+            'manufacturer'=>['manufacturer_to_store'],
+            'information'=>['information_description','information_to_store'],
+            default=>[$this->type.'_description']
+        };
         foreach ($required as $name) {
             if (!$this->rows[$name]) $this->blockers[] = 'incomplete:' . $name;
         }
@@ -33,6 +39,7 @@ trait EntityLinks {
             'layout', 'store', 'attribute', 'customer_group', 'filter', 'option', 'option_value', 'subscription_plan',
             'category', 'download', 'product', 'customer', 'currency', 'marketing', 'order_status', 'subscription',
             'product_option', 'product_option_value'];
+        if ($this->type==='customer') $external[]='country';
         $aliases = ['master_id' => 'product', 'related_id' => 'product', 'path_id' => 'category',
             'parent_id' => 'category', 'affiliate_id' => 'customer_affiliate'];
         foreach (['shipping', 'payment'] as $kind) {

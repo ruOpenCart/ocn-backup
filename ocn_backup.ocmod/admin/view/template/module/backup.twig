@@ -486,7 +486,7 @@
           <h2 id="bk-rh-title"><i class="fa-solid fa-clock-rotate-left"></i> {{ t.rh_title }}</h2>
           <select id="bk-rh-type" class="form-select" aria-label="{{ t.rh_action }}">
             <option value="">{{ t.rh_any }}</option>
-            {% for key in ['product','category','order','trial','scheduled','switch','rollback'] %}<option value="{{ key }}">{{ t['rh_' ~ key] }}</option>{% endfor %}
+            {% for key in ['product','category','order','customer','manufacturer','information','setting','trial','scheduled','switch','rollback'] %}<option value="{{ key }}">{{ t['rh_' ~ key] }}</option>{% endfor %}
           </select>
           <select id="bk-rh-state" class="form-select" aria-label="{{ t.rh_result }}">
             <option value="">{{ t.rh_all }}</option>

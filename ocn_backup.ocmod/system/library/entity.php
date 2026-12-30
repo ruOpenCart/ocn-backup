@@ -7,11 +7,12 @@ require_once __DIR__ . '/entity_images.php';
 require_once __DIR__ . '/entity_links.php';
 require_once __DIR__ . '/entity_undo.php';
 require_once __DIR__ . '/entity_fields.php';
+require_once __DIR__ . '/entity_extra.php';
 
 require_once __DIR__ . '/entity_safety.php';
 
 final class Entity {
-    use EntityLinks, EntityUndo, EntitySafety, EntityFields;
+    use EntityLinks, EntityUndo, EntitySafety, EntityFields, EntityExtra;
 
     // Neither column names nor replacement values come from a form.
     private const CARD = [
@@ -27,6 +28,10 @@ final class Entity {
             'product_to_download', 'product_to_layout', 'product_to_store', 'seo_url'],
         'category' => ['category', 'category_description', 'category_filter', 'category_path',
             'category_to_layout', 'category_to_store', 'seo_url'],
+        'customer'=>['customer','address'],
+        'manufacturer'=>['manufacturer','manufacturer_to_store','manufacturer_to_layout','seo_url'],
+        'information'=>['information','information_description','information_to_store','information_to_layout','seo_url'],
+        'setting'=>['setting'],
         'order' => ['order', 'order_product', 'order_option', 'order_history', 'order_subscription', 'order_total']
     ];
 
@@ -41,7 +46,7 @@ final class Entity {
 
     public static function run(string $source, string $target, string $prefix, string $type, int $id,
         ?string $digest = null, string $confirmation = ''): array {
-        if (PHP_SAPI !== 'cli') throw new \InvalidArgumentException();
+        if (PHP_SAPI !== 'cli' || !in_array($type,['product','category','order'],true)) throw new \InvalidArgumentException();
         return self::process($source, $target, $prefix, $type, $id, $digest, $confirmation,
             (string)getenv('OCN_WEBROOT'), (string)getenv('OCN_ENTITY_IMAGES'), (string)getenv('OCN_DB_HOST'),
             (int)(getenv('OCN_DB_PORT') ?: 3306), (string)getenv('OCN_DB_USER'), (string)getenv('OCN_DB_PASSWORD'));
@@ -133,6 +138,7 @@ final class Entity {
                 }
                 $engine->assertEntityTriggers($names);
             }
+            if ($type==='setting') return $undo ? $job->undoSetting($undo) : $job->setting($fields,$digest,$confirmation);
             if (isset($undo['fields'])) return $job->undoFields($undo);
             if ($undo !== null) return $job->reverseInsert($undo);
             if ($fields !== '') return $job->fields($fields,$digest,$confirmation,[$web,$images,$host,$port]);
@@ -153,7 +159,9 @@ final class Entity {
             $from = $this->table($this->source, $table);
             $to = $this->table($this->target, $table);
             $order = implode(',', $this->schema[$table]['primary']);
-            $rows = $this->query("SELECT * FROM $from WHERE $where ORDER BY $order LIMIT 5001", $args);
+            $columns=$this->importColumns($table);
+            $rows = $this->query("SELECT $columns FROM $from WHERE $where ORDER BY $order LIMIT 5001", $args);
+            $rows = $this->protectRows($table,$rows);
             $count += count($rows);
             if ($count > 5000) throw new \RuntimeException('size');
             $this->rows[$table] = $rows;
@@ -168,6 +176,7 @@ final class Entity {
         }
         if (count($this->rows[$this->type]) !== 1) $this->blockers[] = 'missing_entity';
         $this->checkLinks();
+        $this->extraLinks();
         $this->blockers = array_merge($this->blockers, $this->images->blockers);
         $plan = ['source' => $this->source, 'target' => $this->target, 'type' => $this->type, 'id' => $this->id,
             'tables' => $tables, 'files' => array_values($this->images->files)];
@@ -201,6 +210,7 @@ final class Entity {
     private function condition(string $table): array {
         if ($table === 'product_related') return ['product_id=? OR related_id=?', [$this->id, $this->id]];
         if ($table !== 'seo_url') return [$this->type . '_id=?', [$this->id]];
+        if (in_array($this->type,['manufacturer','information'],true)) return ["`key`=? AND `value`=?",[$this->type.'_id',(string)$this->id]];
         if ($this->type === 'product') return ["`key`='product_id' AND `value`=?", [(string)$this->id]];
         $path = $this->rows['category_path'];
         usort($path, static fn($a, $b) => $a['level'] <=> $b['level']);

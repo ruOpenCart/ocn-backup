@@ -156,13 +156,15 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
   point.addEventListener('change',sync);
   if(canMove){
     const help=add(box,'details',undefined,'bx-entity');
-    add(help,'summary',tr('Восстановить товар, категорию или заказ','Restore a product, category or order'));
-    add(help,'p',box.dataset.entity==='1'
+    add(help,'summary',tr('Восстановить запись или настройку','Restore a record or setting'));
+    const guidance=add(help,'p',box.dataset.entity==='1'
       ?tr('Для свободного ID откройте план восстановления. Для существующего товара сравните поля с пробной базой.','Review the restore plan for a free ID. For an existing product compare fields with the trial database.')
       :tr('Сначала восстановите точку в отдельную базу SOURCE. На сервере задайте параметры подключения и каталог изображений. Сравните SOURCE с целевой базой TARGET.','Restore a snapshot to a separate SOURCE database. Configure connection and image paths on the server. Compare SOURCE against TARGET.'));
+    const extra=['customer','manufacturer','information','setting'];
     const form=add(help,'div',undefined,'bx-row');
     const type=label(form,tr('Объект','Record'),node('select'));
     for(const [value,name] of [['product',tr('Товар','Product')],['category',tr('Категория','Category')],['order',tr('Заказ','Order')]]) type.add(new Option(name,value));
+    if(box.dataset.entity==='1')for(const kind of extra)type.add(new Option(t['rh_'+kind],kind));
     const id=label(form,'ID',node('input'));
     id.type='number';id.min=1;id.max=2147483647;id.value='1';
     if(box.dataset.entity==='1'){
@@ -170,7 +172,41 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
       preview.id='bk-record-plan';
       const compare=button(form,tr('Сравнить поля','Compare fields'),()=>run('entity_plan',null,null,'compare'));
       compare.id='bk-compare-product';
-      type.addEventListener('change',()=>compare.hidden=type.value!=='product');
+      const record=()=>type.value==='setting'?String(Number(id.value)+1):id.value;
+      const notice=add(help,'p',undefined,'alert alert-info');
+      notice.hidden=true;
+      let setting;
+      type.addEventListener('change',()=>{
+        compare.hidden=type.value!=='product';
+        const config=type.value==='setting';
+        if(setting){setting.parentElement.remove();setting=null;}
+        id.parentElement.firstChild.textContent=config?tr('ID магазина','Store ID'):'ID';
+        id.min=config?0:1;
+        id.max=config?2147483646:2147483647;
+        if(config){
+          id.value='0';
+          setting=label(form,tr('Параметр','Key'),node('select'));
+          form.insertBefore(setting.parentElement,preview);
+          for(const [key,name] of [
+            ['pagination',tr('На странице витрины','Store page size')],
+            ['pagination_admin',tr('На странице админки','Admin page size')],
+            ['product_count',tr('Количество товаров','Product count')],
+            ['stock_display',tr('Показ остатка','Display stock')],
+            ['stock_warning',tr('Предупреждение об остатке','Stock warning')],
+            ['review_status',tr('Отзывы','Reviews')]
+          ])setting.add(new Option(name,'config_'+key));
+          setting.onchange=clear;
+        }else if(id.value==='0')id.value='1';
+        guidance.hidden=extra.includes(type.value);
+        notice.hidden=!guidance.hidden;
+        notice.textContent={
+          customer:tr('Вернутся профиль и адреса. Вход и рассылка будут отключены. Пароли, токены, произвольные поля и платёжные данные не переносятся.','Profile and addresses only. Login and newsletter will be disabled. Passwords, tokens, custom fields and payment data are excluded.'),
+          manufacturer:tr('Проверим изображение, магазины, товары, макеты и SEO-адреса. Товары не изменятся.','Checks image, stores, products, layouts and SEO URLs. Products stay unchanged.'),
+          information:tr('Страница вернётся выключенной. Проверьте тексты и HTML на всех языках перед публикацией.','The restored page will be disabled. Check all translations and HTML before publishing.'),
+          setting:tr('0 — основной магазин. Восстанавливается один разрешённый параметр. Ключи доступа и настройки подключений исключены.','0 is the default store. Restore one allowed setting. Credentials and connection settings are excluded.')
+        }[type.value]||'';
+        cli.hidden=extra.includes(type.value);
+      });
       const panel=add(help,'div',undefined,'bx-plan');
       panel.id='bk-record-result';
       panel.setAttribute('aria-live','polite');
@@ -186,7 +222,7 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
         if(!value)return;
         clear();
         try{
-          const reply=await request('entity_result',{kind:type.value,record:id.value,point:value,reverse:reverse?1:0});
+          const reply=await request('entity_result',{kind:type.value,record:record(),point:value,reverse:reverse?1:0});
           const text={
             applied:tr('Восстановление подтверждено','Restore confirmed'),
             undone:tr('Откат подтверждён','Undo confirmed'),
@@ -263,12 +299,16 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
         const apply=action==='entity_prepare'||action==='entity_apply';
         if(!id.reportValidity()||!id.value)return;
         clear();
+        if(setting){
+          setting.disabled=true;
+          if(action==='entity_plan')fields=setting.value;
+        }
         review.disabled=compare.disabled=preview.disabled=type.disabled=id.disabled=true;
         panel.textContent=tr('Проверка…','Checking…');
         try{
           if(point){try{sessionStorage.setItem(key(),point);}catch{ /* optional hint */ }}
           const data=await request(action,{
-            kind:type.value,record:id.value,...(fields?{fields}:{}),...(apply?{token,tested:1,ocn_risk_ack:1}:{})
+            kind:type.value,record:record(),...(setting?{setting_key:setting.value}:{}),...(fields?{fields}:{}),...(apply?{token,tested:1,ocn_risk_ack:1}:{})
           });
           panel.replaceChildren();
           panel.dataset.state=data.state;
@@ -287,8 +327,14 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
           if(data.state==='compare'){renderFields(data);return;}
           const done=data.state==='applied', blocked=data.state==='blocked';
           add(panel,'b',done?(data.fields?tr('Поля восстановлены','Fields restored'):tr('Запись восстановлена','Record restored')):blocked?tr('Восстановление заблокировано','Restore blocked'):tr('Можно восстановить','Ready to restore'),blocked?'text-danger':'text-success');
-          add(panel,'p',data.source+' → '+data.target+' · '+type.selectedOptions[0].text+' #'+data.id+' · '+tr('Строк','Rows')+' '+Object.values(data.tables).reduce((a,b)=>a+b,0));
+          add(panel,'p',data.source+' → '+data.target+' · '+(data.type==='setting'?tr('Магазин','Store'):type.selectedOptions[0].text)+' #'+(data.store??data.id)+' · '+tr('Строк','Rows')+' '+Object.values(data.tables).reduce((a,b)=>a+b,0));
           if(data.fields&&!blocked)renderFields(data);
+          if(data.setting){
+            const line=add(panel,'div',undefined,'bx-field-line bx-safety');
+            add(line,'strong',data.setting.key);
+            add(line,'span',(done?tr('Было','Before'):tr('Сейчас','Current'))+' · '+(data.setting.current??'—'));
+            add(line,'strong',(done?tr('Стало','After'):tr('В копии','Backup'))+' · '+data.setting.backup);
+          }
           const grid=add(panel,'div',undefined,'bx-row');
           for(const [name,n] of Object.entries(data.tables))if(n)add(grid,'span',name+' × '+n);
           for(const item of data.files)add(panel,'small',({reuse:tr('Уже есть','Already present'),create:tr('Добавить','Add'),blocked:tr('Заблокировано','Blocked')})[item.action]+' · '+item.path);
@@ -297,36 +343,42 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
             add(point,'b',tr('Страховочная копия · защита 7 дней','Safety backup · protected for 7 days'));
             add(point,'small',data.checkpoint.id);
             if(done&&data.undo){
-              add(point,'p',data.fields?tr('Откат вернёт прежние значения в течение 5 минут при неизменной базе. Файлы сохранятся.','Undo restores prior values within 5 minutes if the database is unchanged. Files stay in place.'):tr('Откат удалит только добавленные строки. Файлы сохранятся. Доступно 5 минут при неизменной базе до следующей операции.','Undo removes only inserted rows. Files stay in place. Available for 5 minutes before the next operation if the database is unchanged.'));
+              add(point,'p',data.fields||data.setting?tr('Откат вернёт прежние значения в течение 5 минут при неизменной базе. Файлы сохранятся.','Undo restores prior values within 5 minutes if the database is unchanged. Files stay in place.'):tr('Откат удалит только добавленные строки. Файлы сохранятся. Доступно 5 минут при неизменной базе до следующей операции.','Undo removes only inserted rows. Files stay in place. Available for 5 minutes before the next operation if the database is unchanged.'));
               const confirm=add(point,'label');
               const agree=add(confirm,'input');agree.type='checkbox';agree.className='form-check-input';
               confirm.append(tr('Я проверил откат на тестовом магазине, сохранил независимую копию и понимаю риск потери данных.','I tested undo on a test store, kept an independent backup and understand the risk of data loss.'));
               const undo=button(point,tr('Откатить восстановление','Undo restore'),async()=>{
                 if(!agree.checked||undo.disabled)return;
+                if(setting)setting.disabled=true;
                 undo.disabled=agree.disabled=type.disabled=id.disabled=compare.disabled=preview.disabled=true;
                 try{
-                  const reply=await request('entity_undo',{kind:data.type,record:data.id,token:data.undo,tested:1,ocn_risk_ack:1});
+                  const reply=await request('entity_undo',{kind:data.type,record:data.id,...(data.setting?{setting_key:data.setting.key}:{}),token:data.undo,tested:1,ocn_risk_ack:1});
                   if(reply.state!=='undone')throw Error();
                   panel.replaceChildren();
                   add(panel,'b',tr('Восстановление отменено','Restore undone'),'text-success');
-                  add(panel,'p',data.fields?tr('Прежние значения полей восстановлены.','Previous field values restored.'):tr('Добавленные строки удалены. Изображения и страховочная копия сохранены.','Inserted rows removed. Images and the safety backup retained.'));
+                  add(panel,'p',data.fields||data.setting?tr('Прежние значения полей восстановлены.','Previous field values restored.'):tr('Добавленные строки удалены. Изображения и страховочная копия сохранены.','Inserted rows removed. Images and the safety backup retained.'));
                   add(panel,'small',data.checkpoint.id);
                   panel.dataset.state='undone';
                 }catch(e){
                   await outcome(true,data.checkpoint.id);
-                }finally{type.disabled=id.disabled=compare.disabled=preview.disabled=false;}
+                }finally{if(setting)setting.disabled=false;type.disabled=id.disabled=compare.disabled=preview.disabled=false;}
               },'outline-danger');
               undo.id='bk-record-undo';undo.disabled=true;undo.classList.add('mt-3');
               agree.onchange=()=>undo.disabled=!agree.checked;
             }
           }
           if(blocked){
-            add(panel,'p',data.fields?tr('Проверьте ID, наличие товара в обеих базах, выбранные поля и права UPDATE. Заново сравните карточки.','Check ID, both product records, selected fields and UPDATE permissions. Compare again.'):tr('Проверьте занятые ID, связи и изображения. Не удаляйте существующие записи для обхода проверки.','Check occupied IDs, references and images. Do not delete existing records to bypass checks.'));
+            add(panel,'p',data.type==='setting'?tr('Проверьте магазин и параметр. Одинаковые, отсутствующие в копии и недопустимые значения не записываются.','Check the store and key. Identical, missing or invalid backup values cannot be applied.'):data.fields?tr('Проверьте ID, наличие товара в обеих базах, выбранные поля и права UPDATE. Заново сравните карточки.','Check ID, both product records, selected fields and UPDATE permissions. Compare again.'):tr('Проверьте занятые ID, связи и изображения. Не удаляйте существующие записи для обхода проверки.','Check occupied IDs, references and images. Do not delete existing records to bypass checks.'));
             const more=add(panel,'details');
             add(more,'summary',tr('Причины блокировки','Blocking checks')+' · '+data.blockers.length);
             for(const issue of data.blockers)add(more,'small',issue);
           }else if(!done){
-            add(panel,'p',data.fields?tr('Выбранные значения будут заменены данными копии. Остальные поля сохранятся. План действует 5 минут.','Backup values will replace the selected fields. Other fields stay unchanged. Plan valid for 5 minutes.'):tr('Запись требует проверенной полной копии с защитой на 7 дней. Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','Writing requires a verified full backup protected for 7 days. Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
+            add(panel,'p',extra.includes(data.type)?({
+              customer:tr('В магазин вернутся персональные данные. Проверьте основание для их восстановления.','Personal data will be restored. Verify that you may restore it.'),
+              setting:tr('Текущее значение будет заменено. Проверьте ID магазина.','This replaces the current value. Verify the store ID.'),
+              information:tr('Проверьте соответствие языков и SEO-адресов.','Verify languages and SEO URLs.'),
+              manufacturer:tr('Проверьте привязку к магазинам и путь к логотипу.','Check the linked stores and logo path.')
+            }[data.type]+tr(' Нужна полная страховочная копия. План действует 5 минут.',' A full safety backup is required. Plan valid for 5 minutes.')):data.fields?tr('Выбранные значения будут заменены данными копии. Остальные поля сохранятся. План действует 5 минут.','Backup values will replace the selected fields. Other fields stay unchanged. Plan valid for 5 minutes.'):tr('Запись требует проверенной полной копии с защитой на 7 дней. Могут вернуться старые цены, остатки и персональные данные. Заказ не проведёт оплату и не изменит остатки. План действует 5 минут.','Writing requires a verified full backup protected for 7 days. Old prices, stock and private data may return. Restoring an order does not charge or adjust stock. Plan valid for 5 minutes.'),'text-warning-emphasis');
             const consent=add(panel,'label');
             const ack=add(consent,'input');ack.type='checkbox';ack.className='form-check-input me-2';
             consent.append(tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию базы и файлов, остановил запись и понимаю последствия.','I tested on a test store, kept an independent database and file backup, stopped writes and understand the consequences.'));
@@ -340,7 +392,7 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
           else if(action==='entity_check')panel.textContent=tr('Проверка пока недоступна. Во время снимка магазин может кратковременно не отвечать. Повторите проверку через несколько секунд. Если сессия истекла, получите новый план.','Check unavailable. The store may briefly pause during backup. Check again in a few seconds. If the session expired, request a new plan.');
           else panel.textContent=e.message+' '+tr('Проверьте очередь или получите новый план.','Check the queue or request a new plan.');
         }
-        finally{review.disabled=compare.disabled=preview.disabled=type.disabled=id.disabled=false;}
+        finally{if(setting)setting.disabled=false;review.disabled=compare.disabled=preview.disabled=type.disabled=id.disabled=false;}
       }
     }else add(help,'small',tr('Для записи из админки включите обслуживание, остановите запись и настройте отдельную учётную запись на сервере.','To restore here, enable maintenance, stop writes and configure a separate database user on the server.'));
     const cli=add(help,'details');

@@ -3,7 +3,7 @@ module.exports=async (page,form,post)=>{
   await page.click('#bk-record-apply');
   await page.waitForSelector('#bk-record-result[data-state=pending]');
   const capture=async name=>form.screenshot({path:'screens/'+process.env.ACCEPT_RUN+'-record-'+name+'.png'});
-  const product=await form.locator('select').inputValue()==='product';
+  const product=await form.locator('select').first().inputValue()==='product';
   if(product)await capture('queue');
   let queued;
   const until=Date.now()+90000;

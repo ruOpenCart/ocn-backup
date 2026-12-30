@@ -8,7 +8,7 @@ require_once __DIR__.'/control_file.php';
 // Per private shop vault. This summary is never an authorisation or a recovery receipt.
 final class RestoreHistory {
     private const FILE = '/.restore-history.json';
-    private const TYPES = ['product','category','order','trial','scheduled','switch','rollback'];
+    private const TYPES = ['product','category','order','customer','manufacturer','information','setting','trial','scheduled','switch','rollback'];
     private const STATES = ['unknown','applied','undone','unchanged','blocked','failed','passed'];
     private const LIMIT = 100;
     private const TTL = 90 * 86400;

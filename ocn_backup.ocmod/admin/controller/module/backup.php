@@ -215,6 +215,16 @@ final class Backup extends \Opencart\System\Engine\Controller {
         $type = $post['kind'] ?? '';
         $key = $undo ? 'ocn_backup_reverse' : 'ocn_backup_entity';
         if (!$id || !is_string($type)) throw new \InvalidArgumentException();
+        $route = match ($type) {
+            'customer'=>'customer/customer',
+            'manufacturer'=>'catalog/manufacturer',
+            'information'=>'catalog/information',
+            'setting'=>$id===1?'setting/setting':'setting/store',
+            default=>null
+        };
+        if ($route && (!$this->user->hasPermission('access',$route) || !$this->user->hasPermission('modify',$route))) {
+            throw new \RuntimeException('permission');
+        }
         $operator = $this->user->getId();
         if ($action === 'entity_result') {
             $reverse = ($post['reverse'] ?? '') === '1';
@@ -223,6 +233,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             if (in_array($result['state'], ['applied','undone'], true)) {
                 $this->cache->delete('product');
                 $this->cache->delete('category');
+                if ($route) $this->cache->delete($type);
             }
             return $result;
         }
@@ -246,10 +257,12 @@ final class Backup extends \Opencart\System\Engine\Controller {
             if (!$pending || $pending['until'] < time() || $pending['id'] !== $id || $pending['type'] !== $type
                 || $pending['operator'] !== $operator) throw new \RuntimeException('pending');
             $fields = $pending['fields'] ?? '';
+            if ($type==='setting' && ($post['setting_key']??null)!==$fields) throw new \RuntimeException('setting');
             $result = \OcnBackup\Entity::review($type,$id,$operator,$pending['digest'],$pending['point'],$fields);
             if (!in_array($result['state'], ['ready','blocked'], true)) return $result;
         } else {
             $fields = $apply ? ($plan['fields'] ?? '') : ($post['fields'] ?? '');
+            if ($type==='setting' && ($post['setting_key']??null)!==$fields) throw new \RuntimeException('setting');
             if (!is_string($fields) || (isset($post['fields']) && ($apply || $fields===''))) {
                 throw new \InvalidArgumentException();
             }
@@ -266,7 +279,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
         unset($result['digest']);
         if (isset($result['undo_until'])) {
             $result['undo'] = bin2hex(random_bytes(32));
-            $this->session->data['ocn_backup_reverse'] = ['digest'=>$plan['digest'], 'token'=>$result['undo'],
+            $this->session->data['ocn_backup_reverse'] = ['digest'=>$plan['digest'], 'token'=>$result['undo'], 'fields'=>$fields,
                 'until'=>$result['undo_until'], 'id'=>$id, 'type'=>$type, 'operator'=>$this->user->getId(),
                 'receipt'=>$result['receipt'] + ['checkpoint'=>$result['checkpoint']]];
         }
@@ -276,6 +289,7 @@ final class Backup extends \Opencart\System\Engine\Controller {
             $this->log->write('OCN Backup entity ' . $result['state'] . ' ' . $type);
             $this->cache->delete('product');
             $this->cache->delete('category');
+            if ($route) $this->cache->delete($type);
         }
         return $result;
     }
