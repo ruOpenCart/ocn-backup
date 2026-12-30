@@ -4,7 +4,7 @@ module.exports=async(page,post,openTab,phase)=>{
   const name=process.env.ACCEPT_CASE;
   const path='screens/'+process.env.ACCEPT_RUN+'.json';
   const before=phase==='beta160-before';
-  const v=phase==='beta160-after'?'1.6.0-rc.1':'1.5.0';
+  const v=phase==='beta160-after'?'1.6.0':'1.5.0';
   assert.ok((await page.locator('.bk-head').innerText()).includes(v));
   const settings={enabled:1,profile:'full',daily:9,weekly:3,probe_days:7,time:'04:25',tested:1};
   if(before){
@@ -27,7 +27,7 @@ module.exports=async(page,post,openTab,phase)=>{
   if(phase==='beta160-rollback'){
     assert.equal((await post('chain',{id:copy.id})).status,'ok');
     await openTab('version');
-    await page.locator('#bk-page-version').screenshot({path:'screens/rc160-'+name+'-rollback.png'});
+    await page.locator('#bk-page-version').screenshot({path:'screens/stable160-'+name+'-rollback.png'});
     console.log('PASS manual rollback 1.5.0, schedule, next, digest and chain');
     return;
   }
@@ -47,7 +47,7 @@ module.exports=async(page,post,openTab,phase)=>{
   await openTab('overview');
   if(name==='re5'||name==='re2')await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
   await page.waitForSelector('#bk-readiness[data-state=pass]',{timeout:7000});
-  const shot=async(el,label)=>el.screenshot({path:'screens/rc160-'+name+'-'+label+'.png',animations:'disabled'});
+  const shot=async(el,label)=>el.screenshot({path:'screens/stable160-'+name+'-'+label+'.png',animations:'disabled'});
   await page.setViewportSize({width:1728,height:1266});
   await shot(page.locator('#bk-readiness'),'ready');
   await openTab('version');

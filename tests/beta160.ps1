@@ -8,7 +8,10 @@ $env:ACCEPT_PHP=$Php
 $env:ACCEPT_CASE=$Variant
 $env:ACCEPT_CORE=if($Variant -eq 'ai'){'stock'}else{$Variant}
 $env:ACCEPT_RUN=$p
-$env:OCN_TEST_PACKAGE=(Resolve-Path ../ocn_backup.ocmod.zip).Path
+$env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.5.0/ocn_backup.ocmod.zip).Path
+if((Get-FileHash -LiteralPath $env:OCN_TEST_PACKAGE -Algorithm SHA256).Hash -ne '279c722abdbe77a245226af1f996600d9f6093bd2b4ad3c22f3084fb03436a97'){throw 'Expected original Backup 1.5.0'}
+$target='screens/1.6.0/ocn_backup.ocmod.zip'
+if((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne (Get-Content -LiteralPath "$target.sha256" -Raw).Split(' ')[0]){throw 'Target digest'}
 $env:PW_MODULES=(Resolve-Path ../../theme/build/qa/node_modules).Path
 $env:TEST_PASSWORD=[guid]::NewGuid().ToString('N').Substring(0,16)
 $dc=@('compose','-p',$p,'-f','shop.yaml','-f','accept.yaml','-f','beta160.yaml')

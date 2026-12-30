@@ -25,7 +25,7 @@ ensureBeta($z->open('/opt/beta.zip')===true && $z->extractTo($stage),'stage');
 $z->close();
 ensureBeta($version($stage)===getenv('UPGRADE_TO'),'candidate');
 ensureBeta(rename($module,"$root/.previous") && rename($stage,$module),'switch');
-$db->query("UPDATE oc_extension_install SET version='1.6.0-rc.1' WHERE code='ocn_backup'");
+$db->query("UPDATE oc_extension_install SET version='1.6.0' WHERE code='ocn_backup'");
 ensureBeta($db->affected_rows===1,'version registry');
 ensureBeta(copy('/opt/beta.zip',"$root/system/storage/marketplace/ocn_backup.ocmod.zip"),'installer');
 echo "PASS in-place package replacement\n";
