@@ -23,10 +23,10 @@ trait EntitySafety {
         return self::adminEngine()->enqueueSafety(self::scope($type,$id,$operator,$digest));
     }
 
-    public static function review(string $type, int $id, int $operator, string $digest, string $point): array {
+    public static function review(string $type, int $id, int $operator, string $digest, string $point, string $fields = ''): array {
         $job = self::adminEngine()->safetyStatus($point,self::scope($type,$id,$operator,$digest));
         if ($job['state'] !== 'done') return $job;
-        $plan = self::admin($type,$id,null,'');
+        $plan = self::admin($type,$id,null,'',fields:$fields);
         if (($plan['digest'] ?? null) !== $digest) {
             $plan['state'] = 'blocked';
             $plan['blockers'][] = 'changed';

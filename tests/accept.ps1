@@ -1,4 +1,4 @@
-param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150,[switch]$Beta150,[switch]$Safety160)
+param([ValidateSet('stock','ai','re1','re2')][string]$Variant='stock',[string]$Php='8.1.34',[ValidateSet('mariadb','mysql')][string]$Engine='mariadb',[switch]$RemovePackage,[switch]$CurrentRE2,[switch]$Entity150,[switch]$Beta150,[switch]$Safety160,[switch]$Fields160)
 $ErrorActionPreference='Stop'
 Push-Location $PSScriptRoot
 $env:ACCEPT_DB=if($Engine -eq 'mysql'){'mysql:8.4'}else{'mariadb:11.4'}
@@ -13,6 +13,7 @@ if ($CurrentRE2 -and $Variant -eq 're2') {
 $env:TEST_PASSWORD = [guid]::NewGuid().ToString('N').Substring(0,16)
 $env:PW_MODULES = (Resolve-Path ../../theme/build/qa/node_modules).Path
 $p = 'bkaccept' + [guid]::NewGuid().ToString('N').Substring(0,10)
+if ($Fields160) { $Safety160=$true }
 if ($Safety160) {
     $p=$env:OCN_PROJECT
     if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') {throw 'Use docker/ports.php backup temp vanilla'}
@@ -37,8 +38,15 @@ try {
         Invoke-AcceptCompose exec -T --user www-data shop php /opt/audit.php
         Invoke-AcceptCompose exec -T shop php /tests/betastore.php maintenance
         Invoke-AcceptCompose exec -d --user www-data shop sh -ec 'export OCN_WEBROOT=/var/www/html OCN_CORE_VERSION=4.1.0.4 OCN_DB_HOST=db OCN_DB_USER=root OCN_DB_PASSWORD="$TEST_PASSWORD"; while sleep 1; do if grep -q "pending" /var/www/vault/job.json; then php extension/ocn_backup/system/backup.php worker opencart oc_ >/dev/null || true; fi; done'
-        Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs beta-apply
-        Invoke-AcceptCompose exec -T shop php /tests/betastore.php check
+        if ($Fields160) {
+            Invoke-AcceptCompose cp fields160.php shop:/tests/fields160.php
+            Invoke-AcceptCompose exec -T shop php /tests/fields160.php setup
+            Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs fields
+            Invoke-AcceptCompose exec -T shop php /tests/fields160.php verify
+        } else {
+            Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs beta-apply
+            Invoke-AcceptCompose exec -T shop php /tests/betastore.php check
+        }
     } else {
         Invoke-AcceptCompose run --rm --no-deps browser node shop.cjs
     }

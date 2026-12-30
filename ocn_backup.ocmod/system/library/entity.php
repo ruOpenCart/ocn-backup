@@ -6,11 +6,19 @@ require_once __DIR__ . '/control_file.php';
 require_once __DIR__ . '/entity_images.php';
 require_once __DIR__ . '/entity_links.php';
 require_once __DIR__ . '/entity_undo.php';
+require_once __DIR__ . '/entity_fields.php';
 
 require_once __DIR__ . '/entity_safety.php';
 
 final class Entity {
-    use EntityLinks, EntityUndo, EntitySafety;
+    use EntityLinks, EntityUndo, EntitySafety, EntityFields;
+
+    // Neither column names nor replacement values come from a form.
+    private const CARD = [
+        'product'=>[null,['model','sku','location','price','quantity','minimum','status','sort_order','image']],
+        'product_description'=>['language_id',['name','description','tag','meta_title','meta_description','meta_keyword']],
+        'product_image'=>['product_image_id',['image','sort_order']]
+    ];
 
     private const TABLES = [
         'product' => ['product', 'product_description', 'product_image', 'product_attribute',
@@ -40,7 +48,7 @@ final class Entity {
     }
 
     public static function admin(string $type, int $id, ?string $digest, string $confirmation, ?array $undo = null,
-        ?array $checkpoint = null, int $operator = 0, bool $allowUndo = false): array {
+        ?array $checkpoint = null, int $operator = 0, bool $allowUndo = false, string $fields = ''): array {
         $engine = self::adminEngine();
         if (!isset(self::TABLES[$type]) || $id < 1 || ($undo !== null && ($digest === null
             || getenv('OCN_ENTITY_UNDO') !== '1' || empty($undo['checkpoint'])))) throw new \InvalidArgumentException();
@@ -50,7 +58,7 @@ final class Entity {
             if (!$checkpoint || $confirmation !== 'TESTED_BACKED_UP_OFFLINE') throw new \InvalidArgumentException();
             $operation = self::operationKey($type,$id,$operator,$checkpoint['id'],$undo !== null);
         }
-        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine, $operator, $operation, $allowUndo) {
+        $engine->whileIdle(static function () use (&$result, $type, $id, $digest, $confirmation, $undo, $checkpoint, $engine, $operator, $operation, $allowUndo, $fields) {
             if ($digest !== null) {
                 if (!$undo) {
                     $job = $engine->safetyStatus($checkpoint['id'],self::scope($type,$id,$operator,$digest));
@@ -63,7 +71,7 @@ final class Entity {
             }
             $run = static fn() => self::process((string)getenv('OCN_RESTORE_DATABASE'), DB_DATABASE, DB_PREFIX, $type, $id,
                 $digest, $confirmation, dirname(DIR_APPLICATION), getenv('OCN_RESTORE_DIR') . '/web/image',
-                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo, $engine, $operation);
+                DB_HOSTNAME, (int)DB_PORT, (string)getenv('OCN_ENTITY_USER'), getenv('OCN_ENTITY_PASSWORD'), true, $undo, $engine, $operation, $fields);
             if ($digest === null) {
                 $result = $run();
                 return;
@@ -89,7 +97,7 @@ final class Entity {
 
     private static function process(string $source, string $target, string $prefix, string $type, int $id,
         ?string $digest, string $confirmation, string $web, string $images, string $host, int $port,
-        string $user, string $password, bool $held = false, ?array $undo = null, ?Engine $engine = null, string $operation = ''): array {
+        string $user, string $password, bool $held = false, ?array $undo = null, ?Engine $engine = null, string $operation = '', string $fields = ''): array {
         foreach ([$source, $target, $prefix] as $name) {
             if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/D', $name)) throw new \InvalidArgumentException();
         }
@@ -125,7 +133,9 @@ final class Entity {
                 }
                 $engine->assertEntityTriggers($names);
             }
+            if (isset($undo['fields'])) return $job->undoFields($undo);
             if ($undo !== null) return $job->reverseInsert($undo);
+            if ($fields !== '') return $job->fields($fields,$digest,$confirmation,[$web,$images,$host,$port]);
             return $job->execute($digest, $confirmation, [$web, $images, $host, $port], $held);
         } finally {
             // Closing the dedicated session rolls back previews and uncommitted failures.

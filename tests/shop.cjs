@@ -17,7 +17,7 @@ async function run(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:1024},locale:'en-GB'});
   page.setDefaultTimeout(30000);
   const request = page.request;
-  if (process.env.ACCEPT_CASE && process.argv[2]!=='beta-apply') {
+  if (process.env.ACCEPT_CASE && !['fields','beta-apply'].includes(process.argv[2])) {
     phase = 'storefront';
     const home = await request.get('http://shop/');
     assert.equal(home.status(),200);
@@ -36,7 +36,7 @@ async function run(browser) {
     console.log('PASS package uninstall');
     return;
   }
-  const report = ['beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  const report = ['fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
   if (!report) {
   phase = 'upload';
   const upload = await request.post(url('marketplace/installer.upload'), {multipart:{
@@ -103,6 +103,14 @@ async function run(browser) {
     const trial=await post('restore',{id:job.id,digest:job.sha256});
     assert.equal(trial.restored,job.id);
     console.log('PASS prepared trial store');
+    return;
+  }
+  if(process.argv[2]==='fields'){
+    phase='field comparison';
+    await require('./fields160.cjs')(page,post,openTab).catch(error=>{
+      console.log(error.stack?.match(/fields160[.]cjs:[0-9]+/)?.[0],error.name);throw error;
+    });
+    assert.deepEqual(errors,[]);
     return;
   }
   if(process.argv[2]==='beta-apply'){

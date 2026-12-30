@@ -238,24 +238,29 @@ final class Backup extends \Opencart\System\Engine\Controller {
             if (!empty($plan['checkpoint'])) throw new \RuntimeException('phase');
             $job = \OcnBackup\Entity::prepare($type,$id,$operator,$plan['digest']);
             $this->session->data['ocn_backup_pending'] = compact('type','id','operator') +
-                ['point'=>$job['id'],'digest'=>$plan['digest'],'until'=>time()+86400];
+                ['fields'=>$plan['fields'] ?? '', 'point'=>$job['id'],'digest'=>$plan['digest'],'until'=>time()+86400];
             return $job;
         }
         if ($action === 'entity_check') {
             $pending = $this->session->data['ocn_backup_pending'] ?? [];
             if (!$pending || $pending['until'] < time() || $pending['id'] !== $id || $pending['type'] !== $type
                 || $pending['operator'] !== $operator) throw new \RuntimeException('pending');
-            $result = \OcnBackup\Entity::review($type,$id,$operator,$pending['digest'],$pending['point']);
+            $fields = $pending['fields'] ?? '';
+            $result = \OcnBackup\Entity::review($type,$id,$operator,$pending['digest'],$pending['point'],$fields);
             if (!in_array($result['state'], ['ready','blocked'], true)) return $result;
         } else {
+            $fields = $apply ? ($plan['fields'] ?? '') : ($post['fields'] ?? '');
+            if (!is_string($fields) || (isset($post['fields']) && ($apply || $fields===''))) {
+                throw new \InvalidArgumentException();
+            }
             $result = \OcnBackup\Entity::admin($type, $id, $apply ? $plan['digest'] : null,
                 $apply ? 'TESTED_BACKED_UP_OFFLINE' : '', $undo ? $plan['receipt'] : null,
-                $apply ? ($plan['checkpoint'] ?? null) : null, $operator, $this->allowed('delete'));
+                $apply ? ($plan['checkpoint'] ?? null) : null, $operator, $this->allowed('delete'), $fields);
         }
         if ($result['state'] === 'ready') {
             $result['token'] = bin2hex(random_bytes(32));
             $this->session->data[$key] = ['digest'=>$result['digest'], 'token'=>$result['token'],
-                'checkpoint'=>$result['checkpoint'] ?? null,
+                'fields'=>$fields, 'checkpoint'=>$result['checkpoint'] ?? null,
                 'until'=>time()+300, 'id'=>$id, 'type'=>$type, 'operator'=>$this->user->getId()];
         }
         unset($result['digest']);

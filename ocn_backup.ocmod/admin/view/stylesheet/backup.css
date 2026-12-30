@@ -486,6 +486,19 @@
 #bk-tools #bk-record-result[data-state=applied] { border-left:4px solid var(--bs-success) }
 #bk-tools #bk-record-result[data-state=blocked] { border-left:4px solid var(--bs-danger) }
 #bk-tools .bx-safety { margin-top:14px; padding:14px; border-radius:8px; background:var(--tint) }
+#bk-tools .bx-card-diff { margin:10px 0 16px }
+#bk-tools .bx-card-diff h3 { font-size:16px; font-weight:600; color:inherit }
+#bk-tools .bx-field-line { display:grid; grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,1.3fr)); gap:12px; border-bottom:1px solid var(--line); padding:12px }
+#bk-tools .bx-field-head { background:var(--tint); border-radius:8px 8px 0 0 }
+#bk-tools .bx-field-line.is-picked { background:color-mix(in srgb,var(--accent) 9%,transparent); box-shadow:inset 3px 0 var(--accent) }
+#bk-tools .bx-field-value { max-height:9em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere }
+#bk-tools .bx-field-mobile { display:none }
+#bk-fields-review { margin-top:14px }
+@media(max-width:760px) {
+  #bk-tools .bx-field-line { grid-template-columns:minmax(0,1fr); gap:8px }
+  #bk-tools .bx-field-head { display:none }
+  #bk-tools .bx-field-mobile { display:block; font-size:12px; opacity:.75 }
+}
 #bk-tools .bx-entity > details { margin-top:14px }
 #bk-tools .bx-entity p { margin:12px 0 }
 #bk-tools .bx-entity code { display:block; background:var(--tint); padding:12px; margin:10px 0; color:inherit; overflow-wrap:anywhere }
