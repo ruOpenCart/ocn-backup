@@ -12,7 +12,7 @@ $read = static fn(string $path): array => json_decode(file_get_contents($path), 
 $meta = $read($manifests[0]);
 $from = getenv('UPGRADE_FROM');
 $to=getenv('UPGRADE_TO') ?: '1.0.0';
-if (!in_array($from,['1.5.0','1.0.0-beta.5','1.0.0-rc.1','1.0.0-rc.2'],true)
+if (!in_array($from,['1.6.0','1.5.0','1.0.0-beta.5','1.0.0-rc.1','1.0.0-rc.2'],true)
     || $meta['opencart'] !== '4.1.0.4' || $meta['consistency'] !== 'frozen' || $meta['package'] !== $from
     || $read("$target/web/extension/ocn_backup/install.json")['version'] !== $from
     || $read('/var/www/html/extension/ocn_backup/install.json')['version'] !== $to) {

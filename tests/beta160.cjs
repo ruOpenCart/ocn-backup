@@ -4,7 +4,8 @@ module.exports=async(page,post,openTab,phase)=>{
   const name=process.env.ACCEPT_CASE;
   const path='screens/'+process.env.ACCEPT_RUN+'.json';
   const before=phase==='beta160-before';
-  const v=phase==='beta160-after'?'1.6.0':'1.5.0';
+  const prior=['re5','re6'].includes(name)?'1.5.0':'1.6.0';
+  const v=phase==='beta160-after'?'1.7.0-alpha.1':prior;
   assert.ok((await page.locator('.bk-head').innerText()).includes(v));
   const settings={enabled:1,profile:'full',daily:9,weekly:3,probe_days:7,time:'04:25',tested:1};
   if(before){
@@ -14,21 +15,22 @@ module.exports=async(page,post,openTab,phase)=>{
     assert.equal(job.state,'done');
   }
   const data=await post('status');
-  const copy=data.copies[0];
-  assert.equal(data.copies.length,1);
+  const changed=name==='stock'&&phase==='beta160-rollback';
+  const copy=changed?data.copies.find(p=>p.id===JSON.parse(fs.readFileSync(path))[0]):data.copies[0];
+  if(!changed)assert.equal(data.copies.length,1);
   for(const [k,value] of Object.entries(settings))if(k!=='tested')assert.equal(k==='enabled'?Number(data.schedule[k]):data.schedule[k],value);
   const proof=JSON.stringify([copy.id,copy.sha256,copy.tables,copy.files,data.schedule.next]);
   if(before){
     fs.writeFileSync(path,proof);
-    console.log('PASS 1.5.0 backup and schedule',name,copy.tables,copy.files);
+    console.log('PASS prior backup and schedule',name,copy.tables,copy.files);
     return;
   }
   assert.equal(fs.readFileSync(path,'utf8'),proof);
   if(phase==='beta160-rollback'){
     assert.equal((await post('chain',{id:copy.id})).status,'ok');
     await openTab('version');
-    await page.locator('#bk-page-version').screenshot({path:'screens/stable160-'+name+'-rollback.png'});
-    console.log('PASS manual rollback 1.5.0, schedule, next, digest and chain');
+    await page.locator('#bk-page-version').screenshot({path:'screens/alpha170-'+name+'-rollback.png'});
+    console.log('PASS manual rollback, schedule, next, digest and chain');
     return;
   }
   assert.equal(data.schedule.chain_span,1);
@@ -47,9 +49,16 @@ module.exports=async(page,post,openTab,phase)=>{
   await openTab('overview');
   if(name==='re5'||name==='re2')await page.locator('html').evaluate(el=>el.setAttribute('data-bs-theme','dark'));
   await page.waitForSelector('#bk-readiness[data-state=pass]',{timeout:7000});
-  const shot=async(el,label)=>el.screenshot({path:'screens/stable160-'+name+'-'+label+'.png',animations:'disabled'});
+  const shot=async(el,label)=>el.screenshot({path:'screens/alpha170-'+name+'-'+label+'.png',animations:'disabled'});
   await page.setViewportSize({width:1728,height:1266});
   await shot(page.locator('#bk-readiness'),'ready');
+  await openTab('wizard');
+  await page.waitForSelector('#bk-path .bk-step .is-ok');
+  assert.equal(await page.locator('#bk-path .bk-step').count(),4);
+  await shot(page.locator('#bk-onboarding'),'wizard');
+  await openTab('overview');
+  await page.locator('#bk-timeline summary').click();
+  await shot(page.locator('#bk-timeline'),'timeline');
   await openTab('version');
   await shot(page.locator('#bk-page-version'),'version');
   for(const lang of ['ru-ru','en-gb']){
@@ -70,6 +79,10 @@ module.exports=async(page,post,openTab,phase)=>{
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await shot(page.locator('#bk-readiness'),'mobile-'+lang);
+    await openTab('wizard');
+    await page.waitForSelector('#bk-path .bk-step');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await shot(page.locator('#bk-onboarding'),'mobile-wizard-'+lang);
     await page.setViewportSize({width:1728,height:1266});
   }
   const home=await page.request.get('http://shop/');

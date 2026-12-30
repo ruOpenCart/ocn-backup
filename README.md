@@ -1,5 +1,7 @@
 # <img src="images/icon.png" width="40" height="40" align="absmiddle" alt=""> OCN Backup 1.6.0
 
+Локальная разработка — [1.7.0-alpha.1, проверка и ограничения](ALPHA170.md). Для тестового магазина. Автоматическая замена через Updater 1.4.0 недоступна.
+
 [Стабильная сборка, ограничения и проверка](RELEASE160.md) · [Аварийные испытания](SAFETY150.md) · [Руководство](https://opencart.name/projects/ocn/backup/)
 
 [Фоновая копия](BACKGROUND160.md) · [Готовность](READY160.md) · [Выбор полей](FIELDS160.md) · [Возврат файла](FILE_RESTORE160.md) · [Цепочки](CHAIN160.md) · [S3](S3160.md) · [SFTP](SFTP160.md)

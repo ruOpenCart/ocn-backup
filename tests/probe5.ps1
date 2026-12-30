@@ -14,7 +14,7 @@ $env:TEST_PASSWORD = [guid]::NewGuid().ToString('N').Substring(0,16)
 $env:PW_MODULES = (Resolve-Path ../../theme/build/qa/node_modules).Path
 $p=$env:OCN_PROJECT
 if ($p -notmatch '^ocn-backup-214\d\d-[a-f0-9]{8}$') { throw 'Use docker/ports.php backup temp vanilla' }
-$env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.6.0/ocn_backup.ocmod.zip).Path
+$env:OCN_TEST_PACKAGE=(Resolve-Path screens/1.7.0-alpha.1/ocn_backup.ocmod.zip).Path
 $env:ACCEPT_RUN="probe160-$Variant-$Engine"
 $dc = @('compose','-p',$p,'-f','shop.yaml','-f','accept.yaml','-f','probe5.yaml')
 function Invoke-AcceptCompose {

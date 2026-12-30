@@ -2,7 +2,7 @@
 declare(strict_types=1);
 use OcnUpdater\{Activity,Components};
 if (PHP_SAPI!=='cli'||!is_file('/core.tar')||getenv('OCN_ENTITY_OFFLINE_TARGET')!=='opencart'
-    ||getenv('OCN_BACKUP_DIR')!=='/var/www/vault'||getenv('UPGRADE_FROM')!=='1.5.0') exit(2);
+    ||getenv('OCN_BACKUP_DIR')!=='/var/www/vault'||!in_array(getenv('UPGRADE_FROM'),['1.5.0','1.6.0'],true)) exit(2);
 ini_set('zend.exception_ignore_args','1');
 function checkRc(bool $ok,string $label):void {if (!$ok)throw new LogicException($label);}
 require '/var/www/html/config.php';
@@ -20,7 +20,7 @@ $svc->install();
 $report=json_encode(['version'=>getenv('UPGRADE_TO'),'sha256'=>hash_file('sha256','/opt/beta.zip')]);
 $db->query("REPLACE INTO oc_ocn_releases SET code='ocn_backup',checked=UTC_TIMESTAMP(),report='".$db->escape($report)."'");
 $row=array_column($svc->listing(),null,'code')['ocn_backup'];
-checkRc($row['current']==='1.5.0' && $row['state']==='manual' && !$row['can_update'] && !$row['can_restore'],'manual');
+checkRc($row['current']===getenv('UPGRADE_FROM') && $row['state']==='manual' && !$row['can_update'] && !$row['can_restore'],'manual');
 foreach (['preview','update','restore'] as $op) {
     try {$svc->$op('ocn_backup',$row['revision']);}
     catch (RuntimeException $e) {if ($e->getMessage()==='changed') continue;throw $e;}

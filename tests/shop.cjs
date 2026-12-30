@@ -17,7 +17,7 @@ async function run(browser) {
   const page = await browser.newPage({viewport:{width:1440,height:1024},locale:'en-GB'});
   page.setDefaultTimeout(30000);
   const request = page.request;
-  if (process.env.ACCEPT_CASE && !['ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply'].includes(process.argv[2])) {
+  if (process.env.ACCEPT_CASE && !['group170','ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply'].includes(process.argv[2])) {
     phase = 'storefront';
     const home = await request.get('http://shop/');
     assert.equal(home.status(),200);
@@ -36,7 +36,7 @@ async function run(browser) {
     console.log('PASS package uninstall');
     return;
   }
-  const report = ['beta160-rollback','beta160-after','ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
+  const report = ['group170','beta160-rollback','beta160-after','ready160','sftp160','s3160','chain160','file160','extra','fields','beta-apply','report','cloud','interrupted','history-after','probe-ok','probe-failed'].includes(process.argv[2]);
   if (!report) {
   if (!(process.argv[2]==='beta160-before' && ['re5','re6'].includes(process.env.ACCEPT_CASE))) {
   phase = 'upload';
@@ -92,12 +92,30 @@ async function run(browser) {
   const read = await login(observer,'observer');
   await observer.goto(read(route));
   const viewer = await observer.locator('#ocn-backup').getAttribute('data-csrf',{timeout:4000});
-  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','file_plan','file_prepare','file_apply','file_check','file_undo','file_resume','transfer_items','protect','undo','purge','rules','destinations','entity_plan','entity_prepare','entity_check','entity_result','entity_apply','entity_undo','restore_history','budget']) {
+  for (const action of ['start','step','download','restore','delete','schedule','acknowledge','history','capture','changes','diff','compare','browse','storage_test','single_file','file_plan','file_prepare','file_apply','file_check','file_undo','file_resume','transfer_items','protect','undo','purge','rules','destinations','entity_batch','entity_plan','entity_prepare','entity_check','entity_result','entity_apply','entity_undo','restore_history','budget']) {
     const res = await observer.request.post(read(route+'.api'),{form:{action,csrf:viewer}});
     assert.equal(res.status(),403);
   }
   assert.equal(await observer.locator('#bk-restores').count(),0);
   await observer.close();
+  if(process.argv[2]==='group170'){
+    const status=await post('status');
+    assert.equal(status.copies.length,4);
+    const blocked=await post('entity_batch',{phase:'plan',kind:'product',ids:'97003,97004'});
+    assert.equal(blocked.state,'blocked');
+    await post('entity_batch',{phase:'apply',kind:'category',ids:'97005,97006'},409);
+    await page.context().addCookies([{name:'language',value:'ru-ru',url:'http://shop/'}]);
+    await page.reload();await openTab('copies');
+    await page.waitForSelector('#bk-cmp-a option:nth-child(4)',{state:'attached'});
+    await page.locator('#bk-comparison summary').click();
+    await page.locator('#bk-cmp-a').selectOption({index:3});
+    await page.locator('#bk-compare').click();
+    await page.waitForSelector('.bk-delta');
+    await page.locator('#bk-comparison').screenshot({path:'screens/alpha170-stock-compare.png'});
+    assert.deepEqual(errors,[]);
+    console.log('PASS group permissions, duplicate plan and visual comparison');
+    return;
+  }
   if(process.argv[2]==='safety-first'){
     let job=await post('start',{profile:'full'});
     for(let n=0;n<20 && job.state!=='done';n++)job=await post('step',{id:job.id,cursor:job.cursor});
