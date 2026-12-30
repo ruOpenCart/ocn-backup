@@ -11,7 +11,7 @@ def verify(path):
     print(path.name, digest)
 
 verify(ocn/'theme/dist/ocn_theme_ai_simple.ocmod.zip')
-for name, version in [('re5', '5'), ('re6', '6-preview-catalog')]:
+for name, version in [('re5', '5'), ('re6', '6')]:
     path = ocn/'re/dist'/f'opencart-4.1.0.4.RE{version}.zip'
     verify(path)
     if name == 're6':

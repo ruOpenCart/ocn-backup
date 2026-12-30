@@ -1,0 +1,5 @@
+services:
+  shop:
+    volumes:
+      - ./bridge170.php:/opt/bridge170.php:ro
+      - ../../updater/ocn_updater.ocmod/system/library:/opt/updater-dev:ro

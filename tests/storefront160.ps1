@@ -9,7 +9,7 @@ $env:TRANSFER_DB_IMAGE=$Image
 $env:TRANSFER_FOCUS=if($BetaQuick){'beta160'}else{''}
 $env:TRANSFER_VARIANT=$Variant
 $env:TRANSFER_CORE=if($Variant -eq 'ai'){'stock'}else{$Variant}
-$env:TRANSFER_ZIP='1.7.0-alpha.1/ocn_backup.ocmod.zip'
+$env:TRANSFER_ZIP='1.7.0-beta.1/ocn_backup.ocmod.zip'
 $dc=@('compose','-p',$project,'-f','transfer.yaml','-f','transfer_preview.yaml','-f','storefront160.yaml')
 try {
     $reports=@{}
