@@ -50,7 +50,7 @@ ok170($fixture->v==='1.7.0','version');
 echo "PASS adapter digest, simulated rollback, switch\n";
 $db->query("DELETE FROM oc_setting WHERE store_id=0 AND `key`='config_maintenance'");
 $db->query("INSERT INTO oc_setting SET store_id=0,code='config',`key`='config_maintenance',value='1',serialized=0");
-foreach([97001,97002,97005,97006] as $id){
+foreach([97001,97002,97005,97006,97007,97008] as $id){
     $db->query("INSERT INTO probe.oc_category SET category_id=$id,parent_id=0,status=1");
     $db->query("INSERT INTO probe.oc_category_path (category_id,path_id,`level`) VALUES ($id,$id,0)");
     $db->query("INSERT INTO probe.oc_category_description SET category_id=$id,language_id=1,name='Demo'");
@@ -100,7 +100,15 @@ foreach(['category'=>'97001,97002','product'=>'97003,97004'] as $kind=>$ids){
     try{$engine->delete($point,true);throw new LogicException('unprotected');}catch(RuntimeException){}
     $review=Entity::batch($kind,$ids,1,'review',$digest,$point);
     ok170($review['state']==='reviewed','review');
-    $result=Entity::batch($kind,$ids,1,'apply',$digest,$point);
+    if ($kind==='product') {
+        $step=Entity::batch($kind,$ids,1,'step',$digest,$point);
+        ok170($step['state']==='progress' && $step['completed']===[97003],'step');
+        unset($step);
+        $again=Entity::batch($kind,$ids,1,'resume',$digest,$point);
+        ok170($again['state']==='reviewed' && $again['outcomes'][97003]==='applied' && $again['outcomes'][97004]==='unknown','resume');
+        echo "PASS resume after first commit\n";
+    }
+    $result=Entity::batch($kind,$ids,1,$kind==='product'?'step':'apply',$digest,$point);
     ok170(count($result['completed'])===2,'commit');
     ok170(Entity::batch($kind,$ids,1,'plan')['state']==='blocked','occupied');
     $out=Entity::batch($kind,$ids,1,'outcome','',$point);

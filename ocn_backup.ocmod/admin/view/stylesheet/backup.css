@@ -596,3 +596,21 @@
 #bk-events time{font-size:13px;opacity:.85}
 #bk-onboarding #bk-policy{margin-bottom:10px;font-size:13px}
 #bk-policy small{display:block;margin-top:8px}
+
+#bk-batch{padding:16px;border:1px solid var(--line);border-radius:12px;margin:12px 0}
+#bk-batch summary{font-size:16px;font-weight:600;margin-bottom:10px}
+#bk-batch .bk-results{max-height:260px;overflow:auto;margin:12px 0}
+#bk-batch .bk-results label{display:flex;align-items:center;gap:12px;cursor:pointer;padding:10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#ocn-backup #bk-batch .bk-results input[type=checkbox]{width:16px;height:16px;flex:0 0 16px;margin:0;padding:0}
+#bk-batch .bk-results b{white-space:nowrap;flex:none}
+#bk-batch .bk-results label:has(:checked){background:rgba(22,139,203,.12)}
+#bk-batch progress{display:block;width:100%;margin:8px 0}
+#bk-batch [aria-live]{margin:12px 0;overflow-wrap:anywhere}
+
+#bk-server{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:14px;margin-bottom:14px}
+#bk-server .bk-server-card{display:flex;flex-direction:column;align-items:stretch;gap:12px;border:1px solid var(--line);background:var(--paper);padding:18px;border-radius:12px;min-width:0}
+#bk-server h3{font-size:16px;font-weight:600;margin:0 0 4px}
+#bk-server i{color:var(--accent)}
+#bk-server label{font-weight:500}
+#bk-server input[type=number]{margin-top:6px}
+#bk-server small{margin-top:auto;line-height:1.5}

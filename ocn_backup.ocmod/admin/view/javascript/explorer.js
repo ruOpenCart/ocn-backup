@@ -264,52 +264,114 @@ window.ocnExplorer = function ({root,el,node,request,size,date,transferDialog,ap
     const id=label(form,'ID',node('input'));
     id.type='number';id.min=1;id.max=2147483647;id.value='1';
     if(box.dataset.entity==='1'){
-      const bulk=add(help,'details');
+      {
+      const bulk=add(help,'details',undefined,'bk-batch');
+      bulk.id='bk-batch';
       add(bulk,'summary',tr('Группа удалённых товаров или категорий','Deleted products or categories'));
-      const group=label(bulk,tr('Тип записей','Record type'),node('select'));
-      group.add(new Option(t.product||tr('Товары','Products'),'product'));
+      add(bulk,'p',tr('Выберите от 2 до 10 свободных ID из пробной базы. Каждая запись сохраняется отдельно. При ошибке предыдущие записи останутся в магазине.','Choose 2–10 unused IDs from the trial database. Each record commits separately. Earlier changes remain after an error.'));
+      const fields=add(bulk,'div',undefined,'bx-row');
+      const group=label(fields,tr('Тип записей','Record type'),node('select'));
+      group.add(new Option(tr('Товары','Products'),'product'));
       group.add(new Option(tr('Категории','Categories'),'category'));
-      const ids=label(bulk,tr('От 2 до 10 ID через запятую','2 to 10 comma-separated IDs'),node('input'));
+      const query=label(fields,tr('Название или ID','Name or ID'),node('input'));
+      query.type='search';query.maxLength=60;
+      const search=button(fields,tr('Найти','Search'),find);
+      const results=add(bulk,'div',undefined,'bk-results');
+      const ids=label(bulk,tr('Выбранные ID через запятую','Selected IDs, comma-separated'),node('input'));
       ids.placeholder='12, 35';
-      add(bulk,'p',tr('Данные берутся из пробной базы. Каждый ID записывается отдельно. При ошибке предыдущие записи сохранятся.','Uses the trial database. Each ID commits separately. Earlier records remain after a failure.'));
       const output=add(bulk,'div'),controls=add(bulk,'div',null,'bx-row');
+      output.setAttribute('aria-live','polite');
+      const key='ocn-backup-batch:'+location.pathname;
+      const list=()=>ids.value.split(',').map(x=>x.trim()).filter(Boolean);
+      const states={ready:tr('Готово','Ready'),blocked:tr('Заблокировано','Blocked'),unknown:tr('Без подтверждения','Unconfirmed'),applied:tr('Восстановлено','Restored'),unchanged:tr('Без изменений','Unchanged'),stopped:tr('Остановлено','Stopped'),failed:tr('Ошибка','Failed')};
       const reset=()=>{
         controls.replaceChildren();output.replaceChildren();
-        button(controls,tr('Получить план','Preview'),()=>batch('plan',{}));
+        const chosen=list();
+        for(const c of results.querySelectorAll('input'))c.checked=chosen.includes(c.value);
+        button(controls,tr('Получить план','Preview')+' · '+chosen.length,()=>batch('plan',{}),'primary').disabled=chosen.length<2||chosen.length>10;
+        try{
+          const saved=JSON.parse(sessionStorage.getItem(key));
+          if(saved)button(controls,tr('Проверить прерванную операцию','Check interrupted operation'),()=>{
+            group.value=saved.kind;ids.value=saved.ids;results.replaceChildren();
+            batch(saved.phase,{digest:saved.digest,point:saved.point});
+          });
+        }catch{}
       };
-      ids.oninput=group.onchange=reset;
+      ids.oninput=reset;
+      group.onchange=()=>{ids.value='';query.value='';results.replaceChildren();reset();};
+      query.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();search.click();}};
+      async function find(){
+        fields.inert=true;results.replaceChildren();reset();
+        try{
+          const data=await request('entity_batch',{kind:group.value,phase:'search',query:query.value});
+          for(const item of data.rows){
+            const l=add(results,'label'),c=add(l,'input');
+            c.type='checkbox';c.value=String(item.id);c.checked=list().includes(c.value);
+            add(l,'b','#'+item.id);add(l,'span',item.name);
+            c.onchange=()=>{
+              const set=new Set(list());
+              if(c.checked&&set.size>=10){c.checked=false;return;}
+              if(c.checked)set.add(c.value);else set.delete(c.value);
+              ids.value=[...set].join(', ');reset();
+            };
+          }
+          if(!data.rows.length||data.more)add(results,'small',data.more?tr('Уточните запрос. Показаны первые 40 записей.','Narrow the search. First 40 shown.'):t.empty);
+        }catch(e){results.textContent=e.message;}finally{fields.inert=false;}
+      }
+      function progress(data){
+        output.replaceChildren();
+        const statesById=data.outcomes||{};
+        const done=data.completed||Object.keys(statesById).filter(k=>statesById[k]==='applied');
+        const items=list();
+        add(output,'strong',tr('Восстановлено','Restored')+' · '+done.length+' / '+items.length);
+        const bar=add(output,'progress');bar.max=items.length;bar.value=done.length;
+        for(const k of items){
+          const ok=done.map(String).includes(k);
+          add(output,'div','#'+k+' · '+(ok?states.applied:states[statesById[k]]||states.unknown),ok?'text-success':'');
+        }
+      }
       async function batch(phase,ctx){
-        const change=['prepare','apply'].includes(phase);
-        if(change&&!confirm((phase==='prepare'?tr('Создать страховочную копию?','Create safety backup?'):tr('Записать группу в магазин? Возможна частичная запись и потеря данных.','Write this group? Partial writes and data loss are possible.'))+
-          '\n'+tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию и понимаю последствия.','I tested on a test store, saved an independent backup and understand the risks.')))return;
-        const list=ids.value.split(',').map(x=>x.trim()).join(',');
-        group.disabled=ids.disabled=true;
+        const change=['prepare','step'].includes(phase);
+        const selection=list().join(','),kind=group.value;
+        if(change&&!confirm((phase==='prepare'?tr('Создать страховочную копию?','Create safety backup?'):tr('Записать группу? Возможна частичная запись и потеря данных.','Write this group? Partial writes and data loss are possible.'))+
+          '\n'+group.selectedOptions[0].text+' · '+selection+'\n'+tr('Я проверил процедуру на тестовом магазине, сохранил независимую копию и понимаю последствия.','I tested on a test store, saved an independent backup and understand the risks.')))return;
+        const remember=(phase,point,digest)=>{try{sessionStorage.setItem(key,JSON.stringify({phase,point,digest,ids:selection,kind}));}catch{}};
+        fields.inert=results.inert=ids.disabled=true;
         controls.replaceChildren();output.textContent='…';
         try{
-          const data=await request('entity_batch',{phase,kind:group.value,ids:list,...ctx,...(change?{tested:1,ocn_risk_ack:1}:{})});
+          if(phase==='step')remember('resume',ctx.point,ctx.digest);
+          let data;
+          for(let n=0;n<10;n++){
+            data=await request('entity_batch',{phase,kind,ids:selection,...ctx,...(change?{tested:1,ocn_risk_ack:1}:{})});
+            if(data.state!=='progress')break;
+            progress(data);ctx.token=data.token;
+          }
           output.replaceChildren();
-          for(const row of data.rows||[])add(output,'p','#'+row.id+' · '+row.state+' · '+parts(row.counts));
+          if(data.outcomes||data.completed)progress(data);
+          for(const row of data.rows||[])add(output,'p','#'+row.id+' · '+states[row.state]+' · '+parts(row.counts));
           if(data.state==='ready')button(controls,tr('Создать страховочную копию','Create safety backup'),()=>batch('prepare',{digest:data.digest,token:data.token}));
           else if(['pending','running','verifying'].includes(data.state)){
+            remember('review',data.id,ctx.digest);
             add(output,'p',tr('Ожидаем фоновую копию','Waiting for safety backup')+' · '+data.id);
             button(controls,tr('Проверить готовность','Check readiness'),()=>batch('review',{digest:ctx.digest,point:data.id}));
           }else if(data.state==='reviewed'){
             add(output,'p',tr('Страховочная копия','Safety copy')+' · '+data.point);
-            button(controls,tr('Восстановить группу','Restore group'),()=>batch('apply',{...ctx,token:data.token}),'danger');
+            button(controls,data.outcomes?tr('Продолжить','Resume'):tr('Восстановить группу','Restore group'),()=>batch('step',{...ctx,token:data.token}),'danger');
           }else{
-            add(output,'p',data.state);
-            if(data.completed)add(output,'p',tr('Записаны','Applied')+' · '+data.completed.join(', ')+' / '+tr('Без подтверждения','Unconfirmed')+' · '+data.unconfirmed.join(', '));
-            for(const [id,state] of Object.entries(data.outcomes||{}))add(output,'p','#'+id+' · '+state);
+            if(data.state==='applied'||(data.outcomes&&Object.values(data.outcomes).every(s=>s==='applied')))try{sessionStorage.removeItem(key);}catch{}
+            if(states[data.state])add(output,'p',states[data.state]);
           }
-        }catch(e){output.textContent=e.message;}
-        finally{
-          group.disabled=ids.disabled=false;
-          if(ctx.point)button(controls,tr('Проверить результат','Check outcome'),()=>batch('outcome',{point:ctx.point}));
-          button(controls,tr('Начать заново','Start again'),reset);
+        }catch(e){
+          output.textContent=e.message;
+          if(ctx.point)button(controls,tr('Сверить результат','Reconcile result'),()=>batch('resume',{point:ctx.point,digest:ctx.digest}));
+        }finally{
+          fields.inert=results.inert=ids.disabled=false;
+          button(controls,tr('К выбору записей','Select records'),reset);
         }
       }
       function parts(c){return [tr('Атрибуты','Attributes'),tr('Опции','Options'),tr('Значения','Values'),tr('Изображения','Images')].map((k,i)=>k+' '+[c.attributes,c.options,c.values,c.images][i]).join(' · ');}
       reset();
+      }
       const preview=button(form,tr('Проверить и показать план','Review restore plan'),()=>run('entity_plan'),'primary');
       preview.id='bk-record-plan';
       const compare=button(form,tr('Сравнить поля','Compare fields'),()=>run('entity_plan',null,null,'compare'));

@@ -45,6 +45,63 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
   function show(data) {
     panel.replaceChildren();
     add(panel,'p',text('Последний вызов обработчика','Last worker run')+' · '+stamp(data.worker),'text-body-secondary');
+    const policy=data.server;
+    if(policy){
+      const form=add(panel,'div',undefined,'bk-server');
+      form.id='bk-server';
+      const section=(heading,icon)=>{
+        const box=add(form,'div',undefined,'bk-server-card');
+        const h=add(box,'h3');
+        add(h,'i',undefined,'fa-solid fa-'+icon+' me-2');
+        h.append(heading);
+        return box;
+      };
+      const field=(parent,caption,value,max)=>{
+        const l=add(parent,'label',caption);
+        const input=add(l,'input',undefined,'form-control');
+        input.type='number';input.min=0;input.max=max;input.required=true;input.value=value;
+        return input;
+      };
+      const local=section(text('Защита и нагрузка','Protection and load'),'shield-halved');
+      const days=field(local,text('Защита новых копий, дней','Protect new backups, days'),policy.hold,365);
+      const pause=field(local,text('Пауза обработчика, мс','Worker pause, ms'),policy.pause,2000);
+      add(local,'small',text('Уже назначенную защиту сократить нельзя. Минимумы сервера имеют приоритет.','Existing holds cannot be shortened. Server minimums take priority.'));
+      const checks=section(text('Проверка целостности','Integrity check'),'list-check');
+      const hours=field(checks,text('Интервал, ч · 0 отключает','Interval, hours · 0 disables'),policy.hours,168);
+      const namesList=add(checks,'div',undefined,'d-flex gap-2 flex-wrap');
+      const providers=[];
+      for(const [code,label] of Object.entries(names)){
+        const l=add(namesList,'label');
+        const c=add(l,'input');c.type='checkbox';c.value=code;c.checked=policy.providers.includes(code);c.disabled=!data.rows[code].ready;
+        l.append(' '+label);providers.push(c);
+      }
+      add(checks,'small',text('Следующая проверка','Next audit')+' · '+stamp(policy.next));
+      const move=section(text('Перенос по SFTP','SFTP transfer'),'right-left');
+      const direction=add(move,'select',undefined,'form-select');
+      for(const [k,n] of [['push',text('Отправить копию','Send backup')],['pull',text('Получить архив','Receive archive')]])direction.add(new Option(n,k));
+      const id=add(move,'input',undefined,'form-control'),digest=add(move,'input',undefined,'form-control');
+      for(const [el,caption,len] of [[id,text('ID копии','Backup ID'),32],[digest,'SHA-256',64]]){
+        el.placeholder=caption;el.setAttribute('aria-label',caption);el.required=true;el.maxLength=len;el.pattern='[0-9a-f]{'+len+'}';el.autocomplete='off';
+      }
+      const confirm=(op,args)=>{
+        if(window.confirm(text('Проверено на тестовом магазине. Я сохранил независимую копию, понимаю риск передачи данных и затраты трафика. Разрешаю указанную операцию.','Tested on a test store. I have an independent backup, understand transfer risks and traffic costs, and authorize this operation.')+'\n'+op+' '+(args.id||args.providers||'')))request(op,{...args,tested:'1',ocn_risk_ack:'1'});
+      };
+      button(move,text('Поставить в очередь','Queue transfer'),()=>{
+        if(id.reportValidity()&&digest.reportValidity())confirm(direction.value,{id:id.value,digest:digest.value});
+      }).disabled=!data.rows.sftp.ready||!!policy.pending;
+      add(move,'small',data.rows.sftp.ready?text('Получение не меняет магазин.','Receiving does not modify the store.'):text('Подключите профиль SFTP через CLI.','Configure SFTP via CLI.'));
+      const tools=add(panel,'div',undefined,'d-flex flex-wrap gap-2 align-items-center mb-3');
+      button(tools,text('Сохранить параметры','Save settings'),()=>{
+        if(![days,pause,hours].every(i=>i.reportValidity()))return;
+        const selected=providers.filter(c=>c.checked&&!c.disabled).map(c=>c.value);
+        if(+hours.value&&!selected.length){alert.textContent=text('Выберите доступное хранилище.','Choose an available destination.');return;}
+        confirm('policy',{hold:days.value,pause:pause.value,hours:hours.value,providers:selected.join(',')});
+      }).disabled=!!policy.pending;
+      button(tools,text('Проверить сейчас','Audit now'),()=>confirm('audit',{providers:policy.providers.join(',')})).disabled=!policy.hours||!!policy.pending;
+      if(policy.pending)add(tools,'span',text('В очереди','Queued')+' · '+policy.pending);
+      if(policy.result)add(tools,'span',stamp(policy.result.at)+' · '+policy.result.kind+' · '+(labels[policy.result.state]||policy.result.state)+' '+(labels[policy.result.reason]||''));
+      add(panel,'code','php system/backup.php service DATABASE PREFIX --tested','d-block mb-3 text-break');
+    }
     const grid = add(panel,'div',undefined,'row g-2 mb-3');
     const choices = [];
     for (const [name,label] of Object.entries(names)) {
@@ -134,7 +191,7 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
     try {
       const result = await api('destinations',{op,...options});
       show(result);
-      alert.textContent = op==='status' ? '' : op==='save' ? text('Сохранено','Saved') : text('Проверка в очереди','Check queued');
+      alert.textContent = op==='status' ? '' : ['save','policy'].includes(op) ? text('Сохранено','Saved') : text('Задание в очереди','Task queued');
     } catch {
       alert.className = 'text-danger mb-2';
       alert.textContent = text('Проверьте права, настройки и занятость обработчика.','Check permissions, configuration and worker status.');

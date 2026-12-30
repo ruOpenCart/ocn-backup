@@ -697,7 +697,8 @@ final class Backup extends \Opencart\System\Engine\Controller {
                 $key = 'ocn_backup_batch';
                 $plan = $this->session->data[$key] ?? [];
                 if ($phase === 'plan') unset($this->session->data[$key]);
-                if (in_array($phase,['prepare','apply'],true)) {
+                if ($phase==='apply') throw new \RuntimeException('phase');
+                if (in_array($phase,['prepare','step'],true)) {
                     unset($this->session->data[$key]);
                     if (($post['tested'] ?? '') !== '1' || ($post['ocn_risk_ack'] ?? '') !== '1'
                         || ($plan['until'] ?? 0) <= time() || $phase !== $plan['next']
@@ -707,13 +708,18 @@ final class Backup extends \Opencart\System\Engine\Controller {
                     }
                 }
                 require_once DIR_EXTENSION.'ocn_backup/system/library/entity.php';
+                if ($phase==='search') {
+                    $rows=\OcnBackup\Entity::candidates($kind,trim($post['query']??''));
+                    $this->response->setOutput(json_encode($rows,JSON_THROW_ON_ERROR));
+                    return;
+                }
                 $result = \OcnBackup\Entity::batch($kind,$post['ids'] ?? '',$this->user->getId(),$phase,
                     $post['digest'] ?? '',$post['point'] ?? '');
-                if (in_array($result['state'],['ready','reviewed'],true) && isset($result['digest'])) {
+                if (in_array($result['state'],['ready','reviewed','progress'],true) && isset($result['digest'])) {
                     $this->session->data[$key] = ['until'=>time()+300,'token'=>$result['token']=bin2hex(random_bytes(24)),
-                        'point'=>$result['point'] ?? '', 'digest'=>$result['digest'],'next'=>$phase==='plan'?'prepare':'apply'];
+                        'point'=>$result['point'] ?? '', 'digest'=>$result['digest'],'next'=>$phase==='plan'?'prepare':'step'];
                 }
-                if ($phase==='apply' || $phase==='outcome') {
+                if (in_array($phase,['step','outcome','resume'],true)) {
                     $this->cache->delete('product');
                     $this->cache->delete('category');
                 }
@@ -781,6 +787,10 @@ final class Backup extends \Opencart\System\Engine\Controller {
                     $this->reject('error_permission');
                     return;
                 }
+            }
+            if ($action==='destinations' && in_array($post['op']??'',['push','pull'],true) && !$this->allowed('restore')) {
+                $this->reject('error_permission');
+                return;
             }
             if ($action === 'destinations') require_once DIR_EXTENSION . 'ocn_backup/system/library/destinations.php';
             $result = match ($action) {
