@@ -761,7 +761,16 @@
         if (epoch !== compareEpoch) return;
         output.replaceChildren(node('b',t.cmp_summary.replace('%s',result.total).replace('%n',result.changes.length)));
         if (result.partial) output.append(node('small',t.cmp_partial));
-        if (!result.changes.length) output.append(node('small',t.cmp_unchanged));
+        const delta=result.file_delta;
+        if(delta){
+          const labels=locale==='ru-RU'?['Файлы','Добавлено','Удалено','Изменено','Без изменений']:['Files','Added','Removed','Changed','Unchanged'];
+          output.append(node('p',labels[0]+' · '+a.id.slice(0,8)+' → '+b.id.slice(0,8)));
+          const strip=node('div');strip.className='bk-delta';
+          [delta.added,delta.removed,delta.changed,delta.same].forEach((n,i)=>strip.append(node('span',labels[i+1]+' · '+n)));
+          output.append(strip);
+          if(delta.partial)output.append(node('small',locale==='ru-RU'?'Состав групп различается. Отсутствие файла в копии не доказывает удаление из магазина.':'Group selection differs. A missing file does not prove deletion from the shop.'));
+        }
+        if (!result.changes.length) output.append(node('small',locale==='ru-RU'?'Таблицы без изменений':'Tables unchanged'));
         else {
           const table = node('table');
           table.className = 'table table-sm';
@@ -1207,7 +1216,7 @@
       pending = true;
       ++comparisonId;
       clearInspector();
-      el('comparison').hidden = true;
+      el('code-comparison').hidden = true;
       el('capture').disabled = el('history-refresh').disabled = el('git').disabled = true;
       message(capture ? t.history_capturing : t.history_loading);
       try {
@@ -1223,7 +1232,7 @@
           return;
         }
         revision.replaceChildren(...revisions.map(option));
-        el('comparison').hidden = false;
+        el('code-comparison').hidden = false;
         selectRevision();
       } catch (e) {
         message(e.message, true);

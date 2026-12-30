@@ -54,6 +54,7 @@
     </div>
     <div role="tabpanel" id="bk-page-overview" aria-labelledby="bk-tab-overview" tabindex="0">
       <div id="bk-summary" aria-live="polite"></div>
+      <details id="bk-timeline"><summary></summary><label>{{ t.log }} <select class="form-select" id="bk-event-filter"></select></label><div id="bk-events"></div></details>
       <div id="bk-charts"></div>
       {% if can_restore and can_download %}<details id="bk-emergency"></details>{% endif %}
     </div>
@@ -452,7 +453,7 @@
               </div>
             </div>
             <div id="bk-history-message" role="status"></div>
-            <div id="bk-comparison" hidden>
+            <div id="bk-code-comparison" hidden>
               <div class="bk-history-pair">
                 <label>{{ t.history_base }}<select id="bk-base" class="form-select"></select></label>
                 <label>{{ t.history_revision }}<select id="bk-revision" class="form-select"></select></label>
@@ -518,6 +519,10 @@
       </section>
     </div>
     <div role="tabpanel" id="bk-page-wizard" aria-labelledby="bk-tab-wizard" tabindex="0" hidden>
+      <section id="bk-onboarding">
+        <h2>{{ t.tab_wizard }}</h2>
+        <div id="bk-path"></div><p id="bk-policy"></p><div id="bk-storage-links"></div>
+      </section>
       <details id="bk-wizard">
         <summary><i class="fa-solid fa-list-check"></i>{{ t.w_title }} <span id="bk-w-status" role="status">{{ t.w_intro }}</span><i class="fa-solid fa-chevron-down"></i></summary>
         <div class="bk-w-body">

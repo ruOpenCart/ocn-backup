@@ -77,9 +77,69 @@
       const success=passed[0];
       const matches=p=>p && p.at<=now && p.sha256 && points.get(p.id)?.sha256===p.sha256;
       const fullTrial=full && passed.find(p=>p.id===full.id && matches(p));
+      const steps=el('path'), health=s.health||{};
+      const step=(title,detail,ok,go)=>{
+        const card=make('div',null,'bk-step');
+        card.append(make('span',ok?'✓':String(steps.childElementCount+1),ok?'is-ok':''),
+          make('strong',title),make('small',detail),button([tr('Диагностика','Diagnostics'),tr('Настроить','Configure'),tr('Создать копию','Create backup'),tr('К списку копий','View backups')][steps.childElementCount],go));
+        steps.append(card);
+      };
+      steps.replaceChildren();
+      const tab=k=>el('tab-'+k)?.click();
+      const problems=[];
+      if(!health.writable)problems.push(tr('Проверьте права на запись','Check write permissions'));
+      if(!health.space)problems.push(tr('Освободите место','Free disk space'));
+      if(!health.guard)problems.push(tr('Подключите guard.php','Enable guard.php'));
+      if(health.config===false)problems.push(tr('Проверьте лимиты сервера','Check server limits'));
+      const optional=['curl','sodium','zip'].filter(k=>!health[k]);
+      const stale=s.job?.background && !['done','failed'].includes(s.job.state) && now-Date.parse(s.job.heartbeat)/1000>300;
+      step(tr('Хранилище','Storage'),problems.join(' · ')||tr('Локальное хранилище доступно','Local storage available'),!problems.length,()=>{
+        el('wizard').open=true;el('w-refresh').click();el('wizard').scrollIntoView({block:'center'});
+      });
+      step(tr('Расписание','Schedule'),sched.enabled?sched.time+' UTC':tr('Настройте время и срок хранения','Set time and retention'),!!sched.enabled,()=>tab('schedule'));
+      step(tr('Весь магазин','Full store'),full?utc(full.completed):tr('Создайте полную копию','Create a full backup'),!!full,()=>{
+        tab('create');document.querySelector('#ocn-backup [data-profile="full"]')?.click();
+      });
+      step(tr('Репетиция','Trial restore'),fullTrial?utc(fullTrial.at):tr('Восстановите в пустую базу и каталог','Restore to an empty database and folder'),!!fullTrial,()=>tab('copies'));
+      el('policy').textContent=[tr('Защита новых копий, дней','New backup protection, days')+' · '+(health.hold_days??'—'),
+        tr('Пауза обработчика, мс','Worker pause, ms')+' · '+(health.pause_ms??'—'),
+        optional.length?tr('Дополнительные расширения PHP','Optional PHP extensions')+' · '+optional.join(', '):'',
+        stale?tr('Нет прогресса более 5 минут. Проверьте worker.','No progress for 5 minutes. Check worker.'):''].filter(Boolean).join('   /   ');
+      const links=el('storage-links');links.replaceChildren();
+      if(el('tab-services'))links.append(button(tr('Настроить внешние хранилища','Configure remote storage'),()=>tab('services')));
+      if(!s.schedule)steps.children[1].lastChild.hidden=true;
+      const timeline=el('timeline'),events=el('events');
+      timeline.querySelector('summary').textContent=tr('Хронология магазина','Store timeline');
+      const filter=el('event-filter');
+      if(!filter.options.length)for(const label of [tr('Все события','All events'),tr('Точки восстановления','Restore points'),tr('Журнал','Activity log')])filter.add(new Option(label));
+      filter.onchange=()=>{
+        const rows=[];
+        if(filter.selectedIndex!==2)c.forEach((p,i)=>rows.push({time:p.completed,title:t[p.profile]+' · '+p.id.slice(0,8)+(p.parent?' ← '+p.parent.slice(0,8):''),i}));
+        if(filter.selectedIndex!==1)(s.log||[]).forEach(e=>rows.push({time:e.time,title:(t[e.action]||e.action)+' · '+(t[e.result]||e.result)}));
+        events.replaceChildren();
+        if(!rows.length)events.append(make('p',t.empty));
+        for(const r of rows.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time)).slice(0,100)){
+          const line=make('div',null,'bk-event');
+          if(r.i!=null)line.classList.add('bk-point');
+          line.append(make('time',utc(r.time)),make('span',r.title));
+          if(r.i!=null&&c[r.i+1]&&el('comparison'))line.append(button(tr('Сравнить с предыдущей','Compare with previous'),()=>{
+            tab('copies');el('comparison').open=true;
+            el('cmp-a').value=c[r.i+1].id;el('cmp-b').value=c[r.i].id;
+            el('cmp-b').dispatchEvent(new Event('change'));el('compare').click();
+            el('comparison').scrollIntoView({block:'center'});
+          }));
+          events.append(line);
+        }
+      };
+      filter.onchange();
       const cron=sched.cron_state || (sched.enabled?'waiting':'off');
       const risks=new Map();
       const risk=(id,message)=>risks.set(id,message);
+      if(s.audit){
+        const stamp=utc(s.audit.at), summary=Object.entries(s.audit.status).map(([k,v])=>k+' · '+v).join(' / ');
+        el('policy').append(make('small',stamp+' · '+summary));
+        if(s.audit.failed)risk('remote-audit',tr('Проверьте внешние копии','Check remote backups')+' · '+stamp+' · '+summary);
+      }
       if (!latest) risk('empty',tr('Копий нет. Создайте полную копию магазина.','No backups. Create a full store backup.'));
       else if (!full) risk('partial',tr('Нет полного снимка с базой и файлами. Выберите «Весь магазин».','No complete backup of the database and files. Select Full store.'));
       if (latest && (!Number.isFinite(age(latest)) || age(latest)<0 || success?.at>now))

@@ -115,7 +115,7 @@ final class Files {
                 self::check($kind !== 0120000);
                 if ($kind === 0040000) {
                     yield from $this->walk($file, $path, $groups, true);
-                } elseif (isset($groups[$group = $this->group($path)])) {
+                } elseif (($group = $this->group($path)) !== null && isset($groups[$group])) {
                     self::check($kind === 0100000 && $info['nlink'] === 1);
                     yield $path => [$file, $group, $info['size']];
                 }
@@ -125,7 +125,7 @@ final class Files {
             self::check(!is_link($file));
             if (is_dir($file)) {
                 yield from $this->walk($file, $path, $groups, $frozen);
-            } elseif (isset($groups[$group = $this->group($path)])) {
+            } elseif (($group = $this->group($path)) !== null && isset($groups[$group])) {
                 // Under the writer barrier the parent is already canonical and
                 // this component is a direct non-link child. Keep Windows checks.
                 self::check((($frozen && DIRECTORY_SEPARATOR === '/') || self::canonical($file))
@@ -287,7 +287,7 @@ final class Files {
             }
             $count++;
             $group = $this->group($path);
-            self::check(isset($groups[$group]) && $group === $entry['group']);
+            self::check($group !== null && isset($groups[$group]) && $group === $entry['group']);
             if ($entry['source'] !== $id) {
                 self::check(($all || $group === 'images') && $old === $entry);
             } elseif (array_key_exists('offset',$entry)) {
