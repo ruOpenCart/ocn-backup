@@ -42,6 +42,41 @@ require_once DIR_EXTENSION.'ocn_backup/system/library/runtime.php';
 $engine=Runtime::open(getcwd(),DB_HOSTNAME,(int)DB_PORT,DB_USERNAME,DB_PASSWORD,DB_DATABASE,DB_PREFIX);
 $copy=$engine->status()['copies'][0];
 $target='/tmp/synthetic.zip';
+if ($mode==='repeat') {
+    verify170(json_decode(file_get_contents(DIR_EXTENSION.'ocn_backup/install.json'),true)['version']==='1.7.0','new reader');
+    $engine->assertTestedPoint($copy['id'],$copy['sha256']);
+    $db->query("CREATE DATABASE probe_rc CHARACTER SET utf8mb4");
+    $secret=bin2hex(random_bytes(24));
+    $db->query("CREATE USER 'trial_rc'@'%' IDENTIFIED BY '$secret'");
+    $db->query("GRANT SELECT, INSERT, CREATE ON probe_rc.* TO 'trial_rc'@'%'");
+    $dir='/tmp/rehearsal_rc';
+    verify170(mkdir($dir,0700) && count(scandir($dir))===2,'new target');
+    putenv('OCN_RESTORE_DIR='.$dir);
+    putenv('OCN_RESTORE_DATABASE=probe_rc');
+    $reader=Runtime::open(getcwd(),DB_HOSTNAME,(int)DB_PORT,'trial_rc',$secret,'probe_rc',DB_PREFIX);
+    $result=$reader->restore($copy['id'],$copy['sha256'],DB_DATABASE);
+    $manifest=getenv('OCN_BACKUP_DIR').'/'.$copy['id'].'/manifest.json';
+    verify170(hash_file('sha256',$manifest)===$copy['sha256'],'manifest');
+    $meta=json_decode(file_get_contents($manifest),true);
+    $signature=static function(string $schema,string $table)use($db){
+        $set=[];
+        foreach($db->query("SELECT * FROM $schema.`$table`")->rows as $row)$set[]=hash('sha256',serialize($row));
+        sort($set,SORT_STRING);
+        return $set;
+    };
+    $count=0;
+    foreach($meta['tables'] as $name=>$table){
+        verify170((bool)preg_match('/^oc_[a-zA-Z0-9_]+$/D',$name),'name');
+        $rows=$signature('probe',$name);
+        verify170(count($rows)===$table['rows'] && $rows===$signature('probe_rc',$name),'rows '.$name);
+        $count+=count($rows);
+    }
+    foreach (\OcnBackup\Files::entries(dirname($manifest),$meta['files']) as $path=>$entry) {
+        verify170(hash_file('sha256',"$dir/$path")===$entry['sha256'],'file');
+    }
+    echo "PASS fresh reader repeat ",count($meta['tables'])," tables, $count row hashes, ",$result['files']," files, synthetic ",hash_file('sha256',$target),"\n";
+    exit;
+}
 if ($mode==='') {
     $db->query("CREATE TABLE IF NOT EXISTS oc_ocn_updater(id INT PRIMARY KEY,phase VARCHAR(20)) ENGINE=InnoDB");
     $engine->protect($copy['id'],$copy['sha256'],1);
@@ -60,10 +95,14 @@ if ($mode==='') {
     $meta['ocn_schema']['from']=[$old];
     $z=new \ZipArchive();
     verify170($z->open($target,\ZipArchive::CREATE)===true,'zip');
-    foreach($source->files as $file=>$bytes)$z->addFromString($file,$file==='install.json'?json_encode($meta):$bytes);
+    foreach($source->files as $file=>$bytes){
+        // Only the synthetic stable fixture changes its reader version. No change to the candidate.
+        if ($file==='system/library/snapshot.php') $bytes=str_replace($old,'1.7.0',$bytes);
+        $z->addFromString($file,$file==='install.json'?json_encode($meta):$bytes);
+    }
     $z->addFromString('system/library/fixture.php','<?php // fixture');
     $z->close();
-    foreach(['interrupt'=>73,'recover'=>0,'finish'=>0] as $case=>$expected){
+    foreach(['interrupt'=>73,'recover'=>0,'finish'=>0,'repeat'=>0] as $case=>$expected){
         passthru('php /opt/bridge170.php '.$case,$rc);
         verify170($rc===$expected,$case);
     }
