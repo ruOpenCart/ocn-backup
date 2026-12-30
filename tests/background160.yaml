@@ -1,0 +1,6 @@
+services:
+  shop:
+    volumes:
+      - ./screens/1.6.0-alpha.1/ocn_backup.ocmod.zip:/opt/backup.zip:ro
+      - ./background160.php:/opt/test.php:ro
+      - ./interrupt160.php:/opt/interrupt.php:ro

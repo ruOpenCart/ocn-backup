@@ -95,7 +95,7 @@
 
   function controls() {
     el('start').disabled = busy || estimating || !!active() || !plan?.runnable || root.dataset.create !== '1';
-    el('resume').hidden = busy || !active() || job?.updater || root.dataset.create !== '1';
+    el('resume').hidden = busy || !active() || job?.updater || job?.background || root.dataset.create !== '1';
     el('refresh').disabled = busy;
     el('schedule-fields').disabled = busy || !scheduleReady || !canSchedule;
     if (canSchedule) el('acknowledge').disabled = busy || !scheduleReady;

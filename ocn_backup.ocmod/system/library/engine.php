@@ -16,7 +16,10 @@ require_once __DIR__ . '/recycle.php';
 require_once __DIR__ . '/probe.php';
 require_once __DIR__ . '/backup_alert.php';
 
+require_once __DIR__ . '/background.php';
+
 final class Engine {
+    use Background;
     use Retention;
     use Recycle;
     use Probe;
@@ -231,8 +234,8 @@ final class Engine {
         return $this->begin('full', [], [], null, $ticket);
     }
 
-    private function begin(string $profile, array $selection, array $input, ?int $automatic, ?string $ticket = null): array {
-        return $this->locked(function () use ($profile, $selection, $input, $automatic, $ticket) {
+    private function begin(string $profile, array $selection, array $input, ?int $automatic, ?string $ticket = null, bool $background = false): array {
+        return $this->locked(function () use ($profile, $selection, $input, $automatic, $ticket, $background) {
             $previous = $this->load('job.json');
             if ($ticket !== null && ($previous['point_ticket'] ?? null) === $ticket) {
                 $this->requireTrue($previous['prefix'] === $this->prefix && $previous['source'] === $this->source());
@@ -274,6 +277,11 @@ final class Engine {
                 if ($job['consistency'] === 'partial') {
                     $job['consistency'] = 'frozen';
                 }
+            }
+            if ($background) {
+                $job['background'] = true;
+                $job['binding'] = $this->binding();
+                $job['files_total'] = $plan['files']['count'] ?? 0;
             }
             $this->log($id, 'start');
             return $this->checkpoint($job);
@@ -343,9 +351,17 @@ final class Engine {
     }
 
     public function step(string $id, int $cursor, ?string $ticket = null): array {
+        return $this->advance($id, $cursor, $ticket, false);
+    }
+
+    private function advance(string $id, int $cursor, ?string $ticket, bool $background): array {
         $this->validateId($id);
-        return $this->locked(function () use ($id, $cursor, $ticket) {
+        return $this->locked(function () use ($id, $cursor, $ticket, $background) {
             $job = $this->load('job.json');
+            $this->requireTrue(!empty($job['background']) === $background);
+            if ($background) {
+                $this->requireTrue($job['binding'] === $this->binding());
+            }
             $this->requireTrue($job && $job['id'] === $id && $job['prefix'] === $this->prefix
                 && ($job['point_ticket'] ?? null) === $ticket
                 && $cursor >= 0 && $cursor <= $job['cursor']);
@@ -357,6 +373,7 @@ final class Engine {
                 if ($cursor === 0) {
                     // After an interrupted transaction no row cursor is trustworthy.
                     $this->clearStage($id, !empty($job['groups']) && $job['state'] === 'running');
+                    unset($job['files_processed'], $job['reused_bytes'], $job['file_progress']);
                     $job['state'] = 'running';
                     $progress = function (int $processed, int $bytes) use (&$job) {
                         $this->requireTrue(disk_free_space($this->vault) > self::RESERVE, 'disk');
@@ -395,6 +412,7 @@ final class Engine {
             $job['cursor']++;
             $this->checkpoint($job);
             if ($job['state'] === 'done') {
+                if ($background) $this->recordUsage();
                 $this->log($id, 'create');
                 require_once __DIR__ . '/notify.php';
                 Notify::signal('completed', 'ok');
@@ -459,6 +477,12 @@ final class Engine {
         $final = "$this->vault/$id";
         // A worker may have stopped after atomic publication but before its checkpoint.
         $published = is_dir($final);
+        if ($published && !empty($job['background'])) {
+            // The committed job is still verifying. Recheck its directory out of view.
+            $this->requireTrue(realpath($final) === $final && !file_exists($stage) && !is_link($stage)
+                && rename($final, $stage));
+            $published = false;
+        }
         $meta = $this->metadata($id, !$published);
         $this->requireTrue(hash_equals($job['sha256'], $meta['sha256']) && $meta['bytes'] === $job['bytes']);
         $index = $job['cursor'] - 1;
@@ -469,6 +493,10 @@ final class Engine {
         $this->requireTrue(strlen($data) === $length && hash_equals($meta['blocks'][$index], hash('sha256', $data)));
         $job['verified'] += $length;
         if ($job['verified'] === $meta['bytes']) {
+            // Bytes verified by a previous process may have changed during downtime.
+            if (!empty($job['background'])) {
+                $this->requireTrue(hash_equals($meta['sql_sha256'], hash_file('sha256', $path)));
+            }
             Snapshot::verifyExtras($published ? $final : $stage, $meta);
             if (!empty($meta['files'])) {
                 $this->files()->verify($id, $meta['files'], !$published);
@@ -479,7 +507,7 @@ final class Engine {
                 require_once __DIR__ . '/destinations.php';
                 Destinations::enqueue($this->vault, $job);
             }
-            $this->recordUsage();
+            if (empty($job['background'])) $this->recordUsage();
             $job['bytes'] = $this->size($meta);
             $job['state'] = 'done';
             $job['tables'] = $meta['tables'];
@@ -719,6 +747,7 @@ final class Engine {
     }
 
     public function status(): array {
+        $job = $this->load('job.json');
         $copies = [];
         $automatic = $this->load('.automatic.json') ?? [];
         foreach (scandir($this->vault) as $id) {
@@ -726,6 +755,9 @@ final class Engine {
                 continue;
             }
             try {
+                if (!empty($job['background']) && $job['id'] === $id && $job['state'] !== 'done') {
+                    continue;
+                }
                 $meta = $this->metadata($id);
                 $copies[] = [
                     'automatic' => isset($automatic[$id]),
@@ -743,7 +775,11 @@ final class Engine {
             }
         }
         usort($copies, static fn ($a, $b) => strcmp($b['completed'], $a['completed']));
-        return ['job' => $this->load('job.json'), 'copies' => $copies, 'log' => $this->load('log.json') ?? []];
+        if (!empty($job['background'])) {
+            unset($job['binding']);
+            if ($job['state'] !== 'done') unset($job['sha256']);
+        }
+        return ['job' => $job, 'copies' => $copies, 'log' => $this->load('log.json') ?? []];
     }
 
     private function action(string $id, string $action, callable $operation): mixed {

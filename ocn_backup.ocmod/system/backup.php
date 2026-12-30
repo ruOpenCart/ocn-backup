@@ -54,6 +54,9 @@ try {
         'chain' => $engine->chain($argv[4]),
         'preview' => $engine->preview($argv[4] ?? 'database', array_slice($argv, 5), $options),
         'start', 'create' => $engine->start($argv[4] ?? 'database', array_slice($argv, 5), $options),
+        'enqueue' => $engine->enqueue($argv[4] ?? 'full'),
+        'worker' => $engine->worker($argv[4] ?? null),
+        'progress' => $engine->progress(),
         'step' => $engine->step($argv[4], (int)$argv[5]),
         'status' => $engine->overview(),
         'compare' => $engine->compare($argv[4], $argv[5], $argv[6], $argv[7]),
@@ -71,6 +74,10 @@ try {
         exit(1);
     }
 } catch (Throwable $e) {
+    if ($e->getMessage() === 'busy') {
+        fwrite(STDERR, "Backup busy\n");
+        exit(75);
+    }
     fwrite(STDERR, 'Backup failed: ' . get_class($e) . ' #' . $e->getCode() . ' line ' . $e->getLine() . PHP_EOL);
     exit(1);
 }
