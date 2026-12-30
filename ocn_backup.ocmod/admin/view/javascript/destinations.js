@@ -58,11 +58,28 @@ document.addEventListener('bk-ready', ({detail:{api,ru}}) => {
       input.disabled = !row.ready && !row.enabled;
       toggle.append(label);
       choices.push(input);
-      add(card,'div',labels[row.profile] || '—',row.ready && row.profile==='ready' ? 'text-success' : 'text-body-secondary');
+      const configured = name==='sftp' && row.profile==='ready';
+      add(card,'div',configured ? text('Профиль настроен','Profile configured') : labels[row.profile] || '—',
+        !configured && row.ready && row.profile==='ready' ? 'text-success' : 'text-body-secondary');
       if (row.object_lock) add(card,'small','Object Lock · '+row.object_lock.mode+' · '+row.object_lock.until,'d-block text-break');
       add(card,'div',text('В очереди','Queued')+' · '+row.pending);
       add(card,'div',[labels[row.state],labels[row.reason],row.at && stamp(row.at)].filter(Boolean).join(' · ') || '—',
         row.state==='failed' ? 'text-danger' : 'text-body-secondary');
+      if (name==='sftp') {
+        const detail = add(card,'div',undefined,'border rounded my-2 p-2 small');
+        detail.dataset.sftp = row.state;
+        const verified = row.ready && row.profile==='ready' && ['connected','transferred'].includes(row.state);
+        add(detail,'strong',verified ? text('Ключ сервера проверен · SHA-256','Host key verified · SHA-256')
+          : text('Проверка ключа сервера · SHA-256','Host key verification · SHA-256'),verified?'text-success':'');
+        if (row.reason==='revoked') add(detail,'div',text('Сверьте отпечаток сервера по независимому каналу и проверьте ключ доступа.',
+          'Verify the host fingerprint independently and check your access key.'),'text-danger');
+        if (row.sftp) {
+          const m = row.sftp;
+          add(detail,'div',text('Проверено чтением','Read back')+' · '+m.parts+text(' частей',' parts'));
+          add(detail,'div',text('Повторно использовано','Reused')+' · '+m.reused);
+          add(detail,'div',text('Зашифровано','Encrypted')+' · '+(m.bytes/1048576).toLocaleString(ru?'ru-RU':'en-GB',{maximumFractionDigits:2})+text(' МиБ',' MiB'));
+        } else add(detail,'div',text('Отпечаток задаётся на сервере магазина.','Configure the fingerprint on the store server.'));
+      }
       if (name==='s3'||name==='minio') {
         const detail = add(card,'div',undefined,'border rounded my-2 p-2 small');
         add(detail,'strong',text('Шифрование до отправки','Encrypted before upload'));

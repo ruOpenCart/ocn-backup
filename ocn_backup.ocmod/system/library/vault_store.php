@@ -64,7 +64,13 @@ final class VaultStore {
             $this->retention = ['mode'=>$rule['mode'], 'until'=>$rule['until']];
         }
         if ($ssh) {
-            self::check(preg_match('~^[a-zA-Z0-9+/]{43}=$~D', $c['host_sha256']) === 1);
+            $pin = $c['host_sha256'] ?? null;
+            self::check(is_string($pin));
+            if (preg_match('~^SHA256:([a-zA-Z0-9+/]{43})$~D', $pin, $match)) $pin = $match[1] . '=';
+            $raw = base64_decode($pin, true);
+            self::check($raw !== false && strlen($raw) === 32 && base64_encode($raw) === $pin);
+            // Both OpenSSH and libcurl representations must bind the same queue and checkpoint.
+            $this->config['host_sha256'] = $pin;
             Vault::privateFile("$keys/sftp.key");
         } else {
             self::check(is_string($c['password']) && $c['password'] !== '' && !str_contains($c['password'], "\0"));
@@ -127,7 +133,7 @@ final class VaultStore {
                 $options[CURLOPT_URL] = $this->base . $tmp;
                 $options[CURLOPT_POSTQUOTE] = ["rename $tmp $path"];
                 $offset = 0;
-                $options += [CURLOPT_UPLOAD=>true, CURLOPT_INFILESIZE=>strlen($body),
+                $options += [CURLOPT_NEW_FILE_PERMS=>0600, CURLOPT_UPLOAD=>true, CURLOPT_INFILESIZE=>strlen($body),
                     CURLOPT_READFUNCTION=>static function ($curl, $file, int $size) use (&$offset, $body): string {
                         $data = substr($body, $offset, $size);
                         $offset += strlen($data);

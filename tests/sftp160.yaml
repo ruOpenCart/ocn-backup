@@ -1,0 +1,13 @@
+services:
+  shop:
+    volumes:
+      - clientkey:/clientkey:ro
+    depends_on:
+      openssh:
+        condition: service_healthy
+  openssh:
+    extends:
+      file: vault_native.yaml
+      service: openssh
+volumes:
+  clientkey:

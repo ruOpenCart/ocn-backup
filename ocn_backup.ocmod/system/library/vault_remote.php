@@ -75,6 +75,7 @@ trait VaultRemote {
             if (!$done) $this->store->put($marker, $receipt);
             self::check($this->receipt($id, true) === $meta, 'verify');
             $result = ['state'=>'transferred','id'=>$id,'bytes'=>$bytes];
+            if ($this->provider === 'sftp') $result['sftp'] = compact('parts','reused','bytes');
             if ($budget) $result['s3'] = $this->store->budget() + compact('parts','reused','bytes');
             if ($this->store->retention()) $result['object_lock'] = $this->store->retention();
             return $result;
@@ -133,6 +134,12 @@ trait VaultRemote {
             $keep = false;
             self::check(hash_equals($meta['hash'], hash_file('sha256', $tmp)), 'verify');
             $result = $this->inspect($tmp, $meta['id'], $meta['digest']);
+            // Publish only the private inode we actually wrote and inspected.
+            self::privateFile($tmp);
+            $opened = fstat($stream);
+            $current = lstat($tmp);
+            self::check($opened && $current && $opened['dev'] === $current['dev']
+                && $opened['ino'] === $current['ino'] && $opened['size'] === $meta['bytes'], 'verify');
             self::check(link($tmp, $dest), 'occupied');
             return ['state'=>'downloaded','resumed_bytes'=>$resumed,'bytes'=>$meta['bytes']] + $result;
         } finally {
